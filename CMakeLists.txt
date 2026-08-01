@@ -41,6 +41,7 @@ add_custom_target(eager_shaders ALL DEPENDS ${EAGERGEN3D_SPIRV})
 add_library(eager_core
     src/camera.cpp
     src/command_console.cpp
+    src/mesh_arena.cpp
     src/noise.cpp
     src/terrain_generator.cpp
     src/visibility.cpp

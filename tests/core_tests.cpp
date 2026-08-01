@@ -1,5 +1,6 @@
 #include "camera.hpp"
 #include "command_console.hpp"
+#include "mesh_arena.hpp"
 #include "math.hpp"
 #include "mesher.hpp"
 #include "noise.hpp"
@@ -28,6 +29,21 @@ int main() {
     assert(nearlyEqual(camera.pitch(), 89.0F));
     camera.move(MovementInput{.forward = 1.0F}, 1.0F);
     assert(nearlyEqual(length(camera.position()), 22.0F));
+
+    MeshArenaAllocator arena(1'024, 8);
+    const auto firstArenaBlock = arena.allocate(100, 64);
+    const auto secondArenaBlock = arena.allocate(100, 64);
+    assert(firstArenaBlock && firstArenaBlock->offset == 0);
+    assert(secondArenaBlock && secondArenaBlock->offset == 128);
+    assert(arena.bytesInUse() == 200);
+    arena.release(*firstArenaBlock);
+    const auto reusedArenaBlock = arena.allocate(48, 16);
+    assert(reusedArenaBlock && reusedArenaBlock->offset == 0);
+    arena.release(*reusedArenaBlock);
+    arena.release(*secondArenaBlock);
+    assert(arena.bytesInUse() == 0);
+    assert(arena.freeBlockCount() == 1);
+    assert(arena.largestFreeBlock() == arena.capacity());
 
     const VisibilityCuller unitCuller(Mat4::identity(), {0.0F, 0.0F, 0.0F}, 10.0F);
     assert(unitCuller.classify({{-0.5F, -0.5F, -0.5F}, {0.5F, 0.5F, 0.5F}}) == CullResult::visible);
