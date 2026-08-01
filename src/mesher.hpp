@@ -39,7 +39,7 @@ public:
     static constexpr std::size_t maximumVerticesPerChunk = 300'000;
 
     [[nodiscard]] ChunkMesh build(const Chunk& chunk, const World& world) const;
+    void buildInto(const Chunk& chunk, const World& world, ChunkMesh& output) const;
 };
 
 } // namespace eager
-

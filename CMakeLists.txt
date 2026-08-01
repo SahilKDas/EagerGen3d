@@ -35,5 +35,9 @@ if(EAGERGEN3D_BUILD_TESTS)
     enable_testing()
     add_executable(eager_tests tests/core_tests.cpp)
     target_link_libraries(eager_tests PRIVATE eager_core)
+    target_compile_options(eager_tests PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang>:-UNDEBUG>
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>
+    )
     add_test(NAME eager_core_tests COMMAND eager_tests)
 endif()

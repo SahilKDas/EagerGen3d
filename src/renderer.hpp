@@ -14,7 +14,7 @@ class World;
 
 class Renderer {
 public:
-    static constexpr std::size_t gpuMeshBudgetBytes = 192ULL * 1024ULL * 1024ULL;
+    static constexpr std::size_t gpuMeshBudgetBytes = 128ULL * 1024ULL * 1024ULL;
 
     Renderer();
     ~Renderer();
@@ -46,7 +46,7 @@ private:
     std::unordered_map<ChunkCoord, GpuMesh, ChunkCoordHash> meshes_;
     std::size_t gpuMeshBytes_{};
     Mesher mesher_;
+    ChunkMesh scratchMesh_;
 };
 
 } // namespace eager
-

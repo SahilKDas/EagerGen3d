@@ -34,8 +34,8 @@ int main() {
     const SimplexNoise noiseB(12345U);
     const SimplexNoise noiseC(54321U);
     assert(nearlyEqual(noiseA.sample2D(1.25F, -3.5F), noiseB.sample2D(1.25F, -3.5F)));
-    assert(!nearlyEqual(noiseA.sample3D(4.0F, 5.0F, 6.0F),
-                        noiseC.sample3D(4.0F, 5.0F, 6.0F)));
+    assert(!nearlyEqual(noiseA.sample3D(4.125F, 5.25F, 6.5F),
+                        noiseC.sample3D(4.125F, 5.25F, 6.5F)));
 
     assert(floorDivide(-1, 16) == -1);
     assert(floorDivide(-16, 16) == -1);

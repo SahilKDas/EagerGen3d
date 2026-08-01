@@ -1,10 +1,52 @@
 #include "camera.hpp"
+#include "renderer.hpp"
+#include "window.hpp"
+#include "world.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <exception>
 #include <iostream>
+#include <string>
 
-int main() {
-    const eager::Camera camera;
-    std::cout << "EagerGen3D core initialized at camera height " << camera.position().y << "\n";
+int main(int argc, char** argv) {
+    try {
+        std::uint32_t seed = 0xE43A9B17U;
+        if (argc > 1) {
+            seed = static_cast<std::uint32_t>(std::stoul(argv[1]));
+        }
+
+        eager::Window window(1280, 720, "EagerGen3D - Procedural Voxel Caves");
+        eager::Renderer renderer;
+        eager::World world(seed, 4);
+        eager::Camera camera({0.0F, 84.0F, 0.0F});
+
+        using Clock = std::chrono::steady_clock;
+        auto previousTime = Clock::now();
+        while (true) {
+            const eager::InputFrame input = window.pollInput();
+            if (input.closeRequested) {
+                break;
+            }
+
+            const auto now = Clock::now();
+            const float deltaSeconds = std::clamp(
+                std::chrono::duration<float>(now - previousTime).count(), 0.0F, 0.05F);
+            previousTime = now;
+
+            camera.rotate(input.mouseDeltaX, input.mouseDeltaY);
+            camera.move(input.movement, deltaSeconds);
+
+            // Fixed per-frame budgets avoid long stalls while crossing chunk boundaries.
+            world.update(camera.position(), 1);
+            renderer.updateMeshes(world, 2);
+            renderer.render(world, camera, input.framebufferWidth, input.framebufferHeight);
+            window.swapBuffers();
+        }
+    } catch (const std::exception& exception) {
+        std::cerr << "EagerGen3D fatal error: " << exception.what() << '\n';
+        return 1;
+    }
     return 0;
 }
-

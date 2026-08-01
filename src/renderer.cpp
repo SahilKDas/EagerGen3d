@@ -27,9 +27,9 @@ out float vAmbient;
 out float vDistance;
 
 void main() {
-    vec3 worldPosition = vec3(vec2(aPositionMaterial.x, aPositionMaterial.z) + uChunkOrigin,
-                              aPositionMaterial.y).xzy;
-    // xzy above maps the packed (x,z,y) expression back to world (x,y,z).
+    vec3 worldPosition = vec3(float(aPositionMaterial.x) + uChunkOrigin.x,
+                              float(aPositionMaterial.y),
+                              float(aPositionMaterial.z) + uChunkOrigin.y);
     uint material = aPositionMaterial.w;
     vec3 normal = vec3(aNormalAmbient.xyz);
     float heightFactor = clamp(worldPosition.y / 72.0, 0.0, 1.0);
@@ -176,16 +176,16 @@ void Renderer::updateMeshes(World& world, int meshBuildBudget) {
         if (built >= meshBuildBudget || !chunk->meshDirty) {
             continue;
         }
-        ChunkMesh mesh = mesher_.build(*chunk, world);
+        mesher_.buildInto(*chunk, world, scratchMesh_);
         const auto old = meshes_.find(coordinate);
         const std::size_t oldBytes = old == meshes_.end() ? 0 : old->second.bytes;
-        if (gpuMeshBytes_ - oldBytes + mesh.bytes() > gpuMeshBudgetBytes) {
+        if (gpuMeshBytes_ - oldBytes + scratchMesh_.bytes() > gpuMeshBudgetBytes) {
             continue;
         }
-        if (mesh.capacityExceeded) {
+        if (scratchMesh_.capacityExceeded) {
             std::cerr << "warning: mesh vertex cap reached for chunk " << coordinate.x << ',' << coordinate.z << '\n';
         }
-        upload(coordinate, mesh);
+        upload(coordinate, scratchMesh_);
         chunk->meshDirty = false;
         ++built;
     }

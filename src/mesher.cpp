@@ -33,11 +33,20 @@ Vertex makeVertex(const std::array<int, 3>& position, Block block, int axis, int
 } // namespace
 
 ChunkMesh Mesher::build(const Chunk& chunk, const World& world) const {
+    ChunkMesh mesh;
+    buildInto(chunk, world, mesh);
+    return mesh;
+}
+
+void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) const {
     constexpr std::array<int, 3> dimensions{chunkSizeX, chunkSizeY, chunkSizeZ};
     constexpr std::size_t maximumMaskSize = static_cast<std::size_t>(chunkSizeY * chunkSizeZ);
     std::array<MaskCell, maximumMaskSize> mask{};
-    ChunkMesh mesh;
-    mesh.vertices.reserve(24'576);
+    mesh.vertices.clear();
+    mesh.capacityExceeded = false;
+    if (mesh.vertices.capacity() < 24'576) {
+        mesh.vertices.reserve(24'576);
+    }
 
     const ChunkCoord coordinate = chunk.coordinate();
     const std::array<int, 3> origin{coordinate.x * chunkSizeX, 0, coordinate.z * chunkSizeZ};
@@ -101,7 +110,7 @@ ChunkMesh Mesher::build(const Chunk& chunk, const World& world) const {
 
                     if (mesh.vertices.size() + 6 > maximumVerticesPerChunk) {
                         mesh.capacityExceeded = true;
-                        return mesh;
+                        return;
                     }
 
                     position[u] = i;
@@ -137,7 +146,6 @@ ChunkMesh Mesher::build(const Chunk& chunk, const World& world) const {
             }
         }
     }
-    return mesh;
 }
 
 } // namespace eager
