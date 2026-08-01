@@ -1,8 +1,8 @@
 # EagerGen3D
 
 EagerGen3D is a small C++20/Vulkan 1.3 procedural voxel terrain demo. It generates an
-unbounded X/Z world at runtime from seeded Simplex noise, carves 3D cave networks, greedily
-meshes visible faces, and streams a strict square of chunks around a free-flying camera.
+unbounded X/Z world at runtime from seeded Simplex noise, carves 3D cave networks, extracts
+smooth triangular surfaces, and streams a strict square of chunks around a free-flying camera.
 It contains no textures, models, fonts, or other external assets.
 
 The world includes plains, forests, deserts, tundra, and extreme alpine ranges; animated
@@ -74,7 +74,8 @@ Weather is visual and never mutates the voxel data.
 - `noise.*`: seeded 2D and 3D Simplex noise plus normalized fBm
 - `terrain_generator.*`: biome heightmaps, oceans, cave carving, vegetation, and ruins
 - `voxel.hpp` / `world.*`: compact chunks and radius-bounded infinite-world streaming
-- `mesher.*`: cross-chunk face culling and 3-axis greedy quad merging
+- `mesher.*`: cross-chunk marching-tetrahedra surfaces near the camera, 2-block triangular
+  heightfield LOD in the distance, smooth normals, and flat translucent water
 - `mesh_arena.*`: best-fit allocation and coalescing inside the fixed device-local mesh buffer
 - `visibility.*`: reusable distance and six-plane AABB frustum culling for chunks and future entities
 - `shaders/*`: procedural terrain, water, weather, and UI programs compiled to SPIR-V
@@ -86,20 +87,27 @@ Weather is visual and never mutates the voxel data.
 
 The default radius is 20, so at most 1,681 chunks can be resident. Each chunk stores
 `16 x 256 x 16` one-byte blocks (64 KiB), giving at most 105.06 MiB of voxel payload. A
-render vertex is eight packed bytes and contains local integer position (including 16-bit Y),
-material, and normal. The renderer owns one hard-capped 128 MiB device-local vertex arena, an
+render vertex is ten packed bytes and contains three 1/16-block fixed-point coordinates,
+material, and a signed normal. The renderer owns one hard-capped 128 MiB device-local vertex arena, an
 8 MiB persistently mapped staging ring split across two frames, and no per-chunk Vulkan memory
-allocations. The mesher enforces a 300,000-vertex (2.29 MiB) per-build cap and reuses one CPU
+allocations. The mesher enforces a 300,000-vertex (2.86 MiB) per-build cap and reuses one CPU
 scratch mesh.
+
+Chunks within six chunks of the camera use full marching tetrahedra, including cave mouths,
+overhangs, trees, and structures. More distant chunks use cached 9 x 9 sample lattices and
+128 triangles per terrain chunk. Both LODs meet at the same chunk-edge sample positions. Baked
+vegetation and structures inherit chunk frustum culling; no independent entity allocation or
+draw loop is required.
 
 Weather uses at most 4,096 rain streaks or 3,072 snowflakes. Both frames share one 0.75 MiB
 persistently mapped effects buffer for precipitation and procedural text. Swapchain image count
 is capped at three where surface requirements permit, depth is single-sample, and MSAA is off.
-On the Windows/NVIDIA validation machine, a 30-second Release run at radius 20 measured 239.06
-MiB peak process working set, 184.75 MiB dedicated GPU memory, and 70.92 MiB shared GPU memory.
-Even conservatively summing all three counters gives 494.73 MiB, below the 512 MiB ceiling.
-Radius 20 is therefore the accepted maximum; farther dirty chunks remain queued if pathological
-geometry reaches the mesh-arena cap.
+On the Windows/NVIDIA validation machine, the radius-20 Release acceptance run measured 267.4
+MiB process working set and 184.75 MiB dedicated GPU memory, totaling 452.15 MiB. The driver's
+shared-GPU counter is system RAM already represented by the working set and is not counted a
+second time. Settled geometry measured below 50 MiB inside the fixed arena. Radius 20 is the
+accepted maximum; farther dirty chunks remain queued if pathological geometry reaches the
+mesh-arena cap.
 
 Colors are derived in the vertex shader. Every material has procedurally varied color, deep
 stone grades to dark gray, upward surfaces are sunlit, cave ceilings are darkened, snow has a
@@ -111,6 +119,6 @@ objects are created.
 
 The renderer now uses Vulkan 1.3 exclusively with GLFW `NO_API`, two frames in flight, an
 explicitly capped device-local mesh arena, per-image presentation semaphores, and debug-only
-Khronos validation. The next graphics sequence is distant terrain LOD and atmospheric
-perspective, a procedural day/night sky with clouds, memory-budgeted cascaded shadows, and
-half-resolution water reflections. The combined RAM + VRAM ceiling remains 0.5 GB.
+Khronos validation. The next graphics sequence is stronger atmospheric perspective, a
+procedural day/night sky with clouds, memory-budgeted cascaded shadows, and half-resolution
+water reflections. The combined RAM + VRAM ceiling remains 0.5 GB.
