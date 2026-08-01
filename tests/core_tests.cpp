@@ -1,5 +1,6 @@
 #include "camera.hpp"
 #include "math.hpp"
+#include "mesher.hpp"
 #include "noise.hpp"
 #include "terrain_generator.hpp"
 #include "voxel.hpp"
@@ -75,5 +76,21 @@ int main() {
     assert(world.chunks().size() == 25);
     assert(world.findChunk({0, 0}) == nullptr);
     assert((world.center() == ChunkCoord{10, 0}));
+
+    World meshWorld(7U, 1);
+    meshWorld.update({0.0F, 60.0F, 0.0F}, 1);
+    Chunk* solidChunk = meshWorld.findChunk({0, 0});
+    assert(solidChunk != nullptr);
+    for (int y = 0; y < chunkSizeY; ++y) {
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                solidChunk->set(x, y, z, Block::stone);
+            }
+        }
+    }
+    const ChunkMesh solidMesh = Mesher{}.build(*solidChunk, meshWorld);
+    assert(!solidMesh.capacityExceeded);
+    assert(solidMesh.quadCount() == 6);
+    assert(solidMesh.vertices.size() == 36);
     return 0;
 }
