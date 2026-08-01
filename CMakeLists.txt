@@ -12,6 +12,7 @@ add_library(eager_core
     src/camera.cpp
     src/noise.cpp
     src/terrain_generator.cpp
+    src/world.cpp
 )
 target_include_directories(eager_core PUBLIC src)
 target_compile_options(eager_core PRIVATE

@@ -3,6 +3,7 @@
 #include "noise.hpp"
 #include "terrain_generator.hpp"
 #include "voxel.hpp"
+#include "world.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -62,5 +63,17 @@ int main() {
     assert(solidCount > 0);
     // This deterministic region must contain a carved cave, guarding the carving path.
     assert(airBelowSurface > 0);
+
+    World world(42U, 2);
+    world.update({0.0F, 70.0F, 0.0F}, 100);
+    assert(world.chunks().size() == 25);
+    assert(world.chunks().size() <= world.maximumChunkCount());
+    assert(world.voxelMemoryBytes() == 25 * voxelsPerChunk);
+    assert(world.blockAt(0, 0, 0) == Block::stone);
+
+    world.update({static_cast<float>(chunkSizeX * 10), 70.0F, 0.0F}, 100);
+    assert(world.chunks().size() == 25);
+    assert(world.findChunk({0, 0}) == nullptr);
+    assert((world.center() == ChunkCoord{10, 0}));
     return 0;
 }
