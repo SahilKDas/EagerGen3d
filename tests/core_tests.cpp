@@ -53,6 +53,15 @@ int main() {
     assert(parseCommand(" /WEATHER AUTO ").weather == WeatherCommand::automatic);
     assert(parseCommand("/help").kind == CommandKind::help);
     assert(!parseCommand("/weather hail").valid());
+    console.open();
+    for (std::size_t index = 0; index < CommandConsole::maximumCommandLength + 20; ++index) {
+        console.insert('x');
+    }
+    assert(console.text().size() == CommandConsole::maximumCommandLength);
+    console.cancel();
+    console.setFeedback("Weather set to rain.", 15.0);
+    assert(!console.feedback(14.9).empty());
+    assert(console.feedback(15.1).empty());
 
     WeatherSystem weatherA(123U, 0.0);
     WeatherSystem weatherB(123U, 0.0);
