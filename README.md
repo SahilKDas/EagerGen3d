@@ -5,7 +5,7 @@ unbounded X/Z world at runtime from seeded Simplex noise, carves 3D cave network
 meshes visible faces, and streams a strict square of chunks around a free-flying camera.
 It contains no textures, models, fonts, or other external assets.
 
-The world includes plains, forests, deserts, and tundra; animated oceans and beaches;
+The world includes plains, forests, deserts, tundra, and extreme alpine ranges; animated oceans and beaches;
 procedural broadleaf trees and cacti; and deterministic ruined stone compounds that remain
 continuous across chunk borders.
 

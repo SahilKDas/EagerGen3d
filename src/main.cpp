@@ -26,7 +26,9 @@ int main(int argc, char** argv) {
         eager::Window window(1280, 720, "EagerGen3D - Procedural Voxel Caves", captureMouse);
         eager::Renderer renderer;
         eager::World world(seed, 4);
-        eager::Camera camera({0.0F, 84.0F, 0.0F});
+        const float spawnY = static_cast<float>(std::min(world.surfaceHeightAt(0, 0) + 28,
+                                                        eager::chunkSizeY - 8));
+        eager::Camera camera({0.0F, spawnY, 0.0F});
 
         using Clock = std::chrono::steady_clock;
         auto previousTime = Clock::now();

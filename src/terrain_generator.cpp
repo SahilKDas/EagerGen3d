@@ -7,11 +7,29 @@
 
 namespace eager {
 
+namespace {
+float smoothstep(float edge0, float edge1, float value) {
+    const float t = std::clamp((value - edge0) / (edge1 - edge0), 0.0F, 1.0F);
+    return t * t * (3.0F - 2.0F * t);
+}
+} // namespace
+
+float TerrainGenerator::mountainFactor(int worldX, int worldZ) const {
+    const float x = static_cast<float>(worldX);
+    const float z = static_cast<float>(worldZ);
+    const float rangeField = noise_.fbm2D(x * 0.00125F + 43.7F, z * 0.00125F - 22.4F, 4, 2.0F, 0.52F);
+    const float breakup = noise_.sample2D(x * 0.0032F - 8.6F, z * 0.0032F + 71.2F) * 0.12F;
+    return smoothstep(0.10F, 0.40F, rangeField + breakup);
+}
+
 Biome TerrainGenerator::biomeAt(int worldX, int worldZ) const {
     const float x = static_cast<float>(worldX);
     const float z = static_cast<float>(worldZ);
     const float temperature = noise_.fbm2D(x * 0.0024F + 17.3F, z * 0.0024F - 9.1F, 3);
     const float moisture = noise_.fbm2D(x * 0.0031F - 31.7F, z * 0.0031F + 12.8F, 3);
+    if (mountainFactor(worldX, worldZ) > 0.12F) {
+        return Biome::alpine;
+    }
     if (temperature < -0.24F) {
         return Biome::tundra;
     }
@@ -30,6 +48,10 @@ int TerrainGenerator::surfaceHeight(int worldX, int worldZ) const {
     const float continental = noise_.fbm2D(x * 0.0045F, z * 0.0045F, 4, 2.0F, 0.52F);
     const float hills = noise_.fbm2D(x * 0.015F, z * 0.015F, 4, 2.05F, 0.48F);
     const float detail = noise_.sample2D(x * 0.055F, z * 0.055F);
+    const float mountain = mountainFactor(worldX, worldZ);
+    const float ridgeA = 1.0F - std::abs(noise_.sample2D(x * 0.0052F + 91.0F, z * 0.0052F - 34.0F));
+    const float ridgeB = 1.0F - std::abs(noise_.sample2D(x * 0.0107F - 15.0F, z * 0.0107F + 58.0F));
+    const float ridge = std::pow(std::clamp(ridgeA * 0.72F + ridgeB * 0.28F, 0.0F, 1.0F), 2.6F);
     float biomeOffset = 0.0F;
     const Biome biome = biomeAt(worldX, worldZ);
     if (biome == Biome::desert) {
@@ -38,8 +60,9 @@ int TerrainGenerator::surfaceHeight(int worldX, int worldZ) const {
         biomeOffset = 3.0F;
     }
     const int height = static_cast<int>(std::round(55.0F + continental * 22.0F + hills * 11.0F +
-                                                   detail * 2.0F + biomeOffset));
-    return std::clamp(height, 12, chunkSizeY - 10);
+                                                   detail * 2.0F + biomeOffset +
+                                                   mountain * (58.0F + ridge * 132.0F)));
+    return std::clamp(height, 12, chunkSizeY - 11);
 }
 
 std::uint32_t TerrainGenerator::hash2D(int worldX, int worldZ, std::uint32_t salt) const {
@@ -54,7 +77,13 @@ std::uint32_t TerrainGenerator::hash2D(int worldX, int worldZ, std::uint32_t sal
     return static_cast<std::uint32_t>(value ^ (value >> 31U));
 }
 
-Block TerrainGenerator::surfaceMaterial(Biome biome, int height) const {
+Block TerrainGenerator::surfaceMaterial(Biome biome, int height, int slope) const {
+    if (height >= 145) {
+        return slope >= 7 ? Block::stone : Block::snow;
+    }
+    if (biome == Biome::alpine && slope >= 4) {
+        return Block::stone;
+    }
     if (height <= seaLevel + 1 || biome == Biome::desert) {
         return Block::sand;
     }
@@ -83,12 +112,28 @@ void TerrainGenerator::setWorldBlock(Chunk& chunk, int worldX, int y, int worldZ
 
 void TerrainGenerator::populate(Chunk& chunk) const {
     const ChunkCoord coordinate = chunk.coordinate();
+    constexpr int heightGridWidth = chunkSizeX + 2;
+    constexpr int heightGridDepth = chunkSizeZ + 2;
+    std::array<int, heightGridWidth * heightGridDepth> heightGrid{};
+    auto heightIndex = [](int x, int z) {
+        return static_cast<std::size_t>((x + 1) + heightGridWidth * (z + 1));
+    };
+    for (int z = -1; z <= chunkSizeZ; ++z) {
+        for (int x = -1; x <= chunkSizeX; ++x) {
+            heightGrid[heightIndex(x, z)] = surfaceHeight(coordinate.x * chunkSizeX + x,
+                                                         coordinate.z * chunkSizeZ + z);
+        }
+    }
     for (int z = 0; z < chunkSizeZ; ++z) {
         const int worldZ = coordinate.z * chunkSizeZ + z;
         for (int x = 0; x < chunkSizeX; ++x) {
             const int worldX = coordinate.x * chunkSizeX + x;
-            const int height = surfaceHeight(worldX, worldZ);
-            const Block top = surfaceMaterial(biomeAt(worldX, worldZ), height);
+            const int height = heightGrid[heightIndex(x, z)];
+            const int slope = std::max({std::abs(height - heightGrid[heightIndex(x - 1, z)]),
+                                        std::abs(height - heightGrid[heightIndex(x + 1, z)]),
+                                        std::abs(height - heightGrid[heightIndex(x, z - 1)]),
+                                        std::abs(height - heightGrid[heightIndex(x, z + 1)])});
+            const Block top = surfaceMaterial(biomeAt(worldX, worldZ), height, slope);
             for (int y = 0; y <= height; ++y) {
                 Block block = Block::stone;
                 if (y == height) {
@@ -99,7 +144,7 @@ void TerrainGenerator::populate(Chunk& chunk) const {
 
                 // A broad low-frequency field creates connected chambers; a second field
                 // breaks their walls into irregular passages. Keep the floor and soil sealed.
-                if (y > 3 && y < height - 4) {
+                if (y > 3 && y < std::min(height - 4, 170)) {
                     const float fx = static_cast<float>(worldX);
                     const float fy = static_cast<float>(y);
                     const float fz = static_cast<float>(worldZ);
@@ -145,7 +190,13 @@ void TerrainGenerator::placeVegetation(Chunk& chunk) const {
                 continue;
             }
 
-            const std::uint32_t density = biome == Biome::forest ? 42U : (biome == Biome::tundra ? 10U : 7U);
+            if (biome == Biome::alpine && ground > 178) {
+                continue;
+            }
+            const std::uint32_t density = biome == Biome::forest ? 42U
+                                          : biome == Biome::tundra ? 10U
+                                          : biome == Biome::alpine ? (ground > 145 ? 4U : 11U)
+                                                                  : 7U;
             if (placement >= density) {
                 continue;
             }
@@ -154,12 +205,14 @@ void TerrainGenerator::placeVegetation(Chunk& chunk) const {
                 setWorldBlock(chunk, anchorX, ground + y, anchorZ, Block::wood, true);
             }
             const int canopyY = ground + trunkHeight;
-            for (int dy = -2; dy <= 1; ++dy) {
-                const int radius = dy == 1 ? 1 : 2;
+            const bool conifer = biome == Biome::tundra || biome == Biome::alpine;
+            const int canopyBottom = conifer ? -3 : -2;
+            for (int dy = canopyBottom; dy <= 1; ++dy) {
+                const int radius = conifer ? (dy == 1 ? 0 : (dy % 2 == 0 ? 2 : 1)) : (dy == 1 ? 1 : 2);
                 for (int dz = -radius; dz <= radius; ++dz) {
                     for (int dx = -radius; dx <= radius; ++dx) {
                         if (std::abs(dx) + std::abs(dz) > radius + 1 ||
-                            (dy == 1 && std::abs(dx) + std::abs(dz) > 1)) {
+                            (dy == 1 && std::abs(dx) + std::abs(dz) > (conifer ? 0 : 1))) {
                             continue;
                         }
                         setWorldBlock(chunk, anchorX + dx, canopyY + dy, anchorZ + dz, Block::leaves, true);
@@ -189,6 +242,9 @@ void TerrainGenerator::placeStructures(Chunk& chunk) const {
             }
             const int anchorX = cellX * cellSize + 8 + static_cast<int>(hash2D(cellX, cellZ, 0x51A0U) % 32U);
             const int anchorZ = cellZ * cellSize + 8 + static_cast<int>(hash2D(cellX, cellZ, 0x51A1U) % 32U);
+            if (biomeAt(anchorX, anchorZ) == Biome::alpine) {
+                continue;
+            }
             std::array<int, 5> heights{
                 surfaceHeight(anchorX, anchorZ), surfaceHeight(anchorX - radius, anchorZ - radius),
                 surfaceHeight(anchorX + radius, anchorZ - radius),

@@ -22,6 +22,10 @@ public:
     void update(const Vec3& cameraPosition, int generationBudget = 1);
 
     [[nodiscard]] Block blockAt(int worldX, int worldY, int worldZ) const;
+    [[nodiscard]] int surfaceHeightAt(int worldX, int worldZ) const {
+        return generator_.surfaceHeight(worldX, worldZ);
+    }
+    [[nodiscard]] Biome biomeAt(int worldX, int worldZ) const { return generator_.biomeAt(worldX, worldZ); }
     [[nodiscard]] Chunk* findChunk(ChunkCoord coordinate);
     [[nodiscard]] const Chunk* findChunk(ChunkCoord coordinate) const;
     [[nodiscard]] const ChunkMap& chunks() const { return chunks_; }
@@ -47,4 +51,3 @@ private:
 };
 
 } // namespace eager
-

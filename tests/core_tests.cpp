@@ -68,7 +68,7 @@ int main() {
     // This deterministic region must contain a carved cave, guarding the carving path.
     assert(airBelowSurface > 0);
 
-    bool foundBiome[4]{};
+    bool foundBiome[5]{};
     for (int z = -1200; z <= 1200; z += 80) {
         for (int x = -1200; x <= 1200; x += 80) {
             foundBiome[static_cast<int>(generator.biomeAt(x, z))] = true;
@@ -78,6 +78,44 @@ int main() {
     assert(foundBiome[static_cast<int>(Biome::forest)]);
     assert(foundBiome[static_cast<int>(Biome::desert)]);
     assert(foundBiome[static_cast<int>(Biome::tundra)]);
+    assert(foundBiome[static_cast<int>(Biome::alpine)]);
+
+    std::size_t alpineSamples = 0;
+    std::size_t terrainSamples = 0;
+    int highestSurface = 0;
+    int highestX = 0;
+    int highestZ = 0;
+    for (int z = -4096; z <= 4096; z += 96) {
+        for (int x = -4096; x <= 4096; x += 96) {
+            alpineSamples += generator.biomeAt(x, z) == Biome::alpine;
+            const int sampledHeight = generator.surfaceHeight(x, z);
+            if (sampledHeight > highestSurface) {
+                highestSurface = sampledHeight;
+                highestX = x;
+                highestZ = z;
+            }
+            ++terrainSamples;
+        }
+    }
+    const float alpineRatio = static_cast<float>(alpineSamples) / static_cast<float>(terrainSamples);
+    assert(alpineRatio >= 0.15F && alpineRatio <= 0.40F);
+    assert(highestSurface >= 180 && highestSurface < 246);
+
+    Chunk mountainChunk({floorDivide(highestX, chunkSizeX), floorDivide(highestZ, chunkSizeZ)});
+    generator.populate(mountainChunk);
+    const int mountainLocalX = positiveModulo(highestX, chunkSizeX);
+    const int mountainLocalZ = positiveModulo(highestZ, chunkSizeZ);
+    const Block mountainTop = mountainChunk.get(mountainLocalX, highestSurface, mountainLocalZ);
+    assert(mountainTop == Block::snow || mountainTop == Block::stone);
+    std::size_t mountainCaveAir = 0;
+    for (int y = 4; y < 140; ++y) {
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                mountainCaveAir += mountainChunk.get(x, y, z) == Block::air;
+            }
+        }
+    }
+    assert(mountainCaveAir > 0);
 
     World featureWorld(42U, 4);
     featureWorld.update({0.0F, 70.0F, 0.0F}, 100);
@@ -102,6 +140,8 @@ int main() {
     assert(world.chunks().size() <= world.maximumChunkCount());
     assert(world.voxelMemoryBytes() == 25 * voxelsPerChunk);
     assert(world.blockAt(0, 0, 0) == Block::stone);
+    assert(world.surfaceHeightAt(0, 0) == generator.surfaceHeight(0, 0));
+    assert(world.biomeAt(0, 0) == generator.biomeAt(0, 0));
 
     world.update({static_cast<float>(chunkSizeX * 10), 70.0F, 0.0F}, 100);
     assert(world.chunks().size() == 25);
