@@ -1,5 +1,8 @@
 #include "camera.hpp"
 #include "math.hpp"
+#include "noise.hpp"
+#include "terrain_generator.hpp"
+#include "voxel.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -24,5 +27,40 @@ int main() {
     const Mat4 identity = Mat4::identity();
     const Mat4 combined = identity * identity;
     assert(combined.values == identity.values);
+
+    const SimplexNoise noiseA(12345U);
+    const SimplexNoise noiseB(12345U);
+    const SimplexNoise noiseC(54321U);
+    assert(nearlyEqual(noiseA.sample2D(1.25F, -3.5F), noiseB.sample2D(1.25F, -3.5F)));
+    assert(!nearlyEqual(noiseA.sample3D(4.0F, 5.0F, 6.0F),
+                        noiseC.sample3D(4.0F, 5.0F, 6.0F)));
+
+    assert(floorDivide(-1, 16) == -1);
+    assert(floorDivide(-16, 16) == -1);
+    assert(floorDivide(-17, 16) == -2);
+    assert(positiveModulo(-1, 16) == 15);
+
+    TerrainGenerator generator(42U);
+    Chunk chunk({-1, 2});
+    generator.populate(chunk);
+    std::size_t solidCount = 0;
+    std::size_t airBelowSurface = 0;
+    for (int z = 0; z < chunkSizeZ; ++z) {
+        for (int x = 0; x < chunkSizeX; ++x) {
+            assert(chunk.get(x, 0, z) == Block::stone);
+            const int worldX = -chunkSizeX + x;
+            const int worldZ = 2 * chunkSizeZ + z;
+            const int height = generator.surfaceHeight(worldX, worldZ);
+            assert(chunk.get(x, height, z) == Block::grass);
+            assert(chunk.get(x, height + 1, z) == Block::air);
+            for (int y = 1; y < height - 4; ++y) {
+                solidCount += chunk.get(x, y, z) != Block::air;
+                airBelowSurface += chunk.get(x, y, z) == Block::air;
+            }
+        }
+    }
+    assert(solidCount > 0);
+    // This deterministic region must contain a carved cave, guarding the carving path.
+    assert(airBelowSurface > 0);
     return 0;
 }

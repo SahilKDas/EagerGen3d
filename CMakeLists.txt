@@ -10,6 +10,8 @@ option(EAGERGEN3D_BUILD_TESTS "Build lightweight unit tests" ON)
 
 add_library(eager_core
     src/camera.cpp
+    src/noise.cpp
+    src/terrain_generator.cpp
 )
 target_include_directories(eager_core PUBLIC src)
 target_compile_options(eager_core PRIVATE
@@ -26,4 +28,3 @@ if(EAGERGEN3D_BUILD_TESTS)
     target_link_libraries(eager_tests PRIVATE eager_core)
     add_test(NAME eager_core_tests COMMAND eager_tests)
 endif()
-
