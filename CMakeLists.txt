@@ -9,7 +9,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(EAGERGEN3D_BUILD_TESTS "Build lightweight unit tests" ON)
 
 find_package(glfw3 3.3 REQUIRED)
-find_package(OpenGL REQUIRED)
 find_package(Vulkan REQUIRED)
 find_program(EAGERGEN3D_GLSLC NAMES glslc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
 
@@ -49,7 +48,6 @@ add_library(eager_core
     src/world.cpp
     src/mesher.cpp
     src/window.cpp
-    src/gl_api.cpp
     src/renderer.cpp
 )
 target_include_directories(eager_core PUBLIC src)
@@ -58,10 +56,13 @@ target_compile_options(eager_core PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>
     $<$<CXX_COMPILER_ID:MSVC>:/W4;/permissive->
 )
+set_source_files_properties(src/renderer.cpp PROPERTIES COMPILE_OPTIONS
+    "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wno-missing-field-initializers>"
+)
 
 add_executable(eagergen3d src/main.cpp)
 add_dependencies(eagergen3d eager_shaders)
-target_link_libraries(eager_core PUBLIC glfw OpenGL::GL Vulkan::Vulkan)
+target_link_libraries(eager_core PUBLIC glfw Vulkan::Vulkan)
 target_link_libraries(eagergen3d PRIVATE eager_core)
 
 if(EAGERGEN3D_BUILD_TESTS)

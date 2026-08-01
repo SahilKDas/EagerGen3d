@@ -13,7 +13,8 @@ VisibilityCuller::VisibilityCuller(const Mat4& matrix, Vec3 cameraPosition, floa
         {m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]},
         {m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]},
         {m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]},
-        {m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]},
+        // Vulkan's near clip plane is z >= 0, so it is row 2 rather than row 3 + row 2.
+        {m[2], m[6], m[10], m[14]},
         {m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]},
     }};
     for (Plane& plane : planes_) {

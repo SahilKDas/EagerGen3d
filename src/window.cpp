@@ -10,23 +10,22 @@ Window::Window(int width, int height, std::string_view title, bool captureMouse)
     if (glfwInit() != GLFW_TRUE) {
         throw std::runtime_error("GLFW initialization failed");
     }
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_DEPTH_BITS, 24);
-    glfwWindowHint(GLFW_SAMPLES, 0);
+    if (glfwVulkanSupported() != GLFW_TRUE) {
+        glfwTerminate();
+        throw std::runtime_error("GLFW reports that Vulkan is unavailable");
+    }
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
     const std::string ownedTitle(title);
     handle_ = glfwCreateWindow(width, height, ownedTitle.c_str(), nullptr, nullptr);
     if (handle_ == nullptr) {
         glfwTerminate();
-        throw std::runtime_error("GLFW window creation failed; OpenGL 3.3 is required");
+        throw std::runtime_error("GLFW Vulkan window creation failed");
     }
-    glfwMakeContextCurrent(handle_);
     glfwSetWindowUserPointer(handle_, this);
     glfwSetCharCallback(handle_, characterCallback);
     glfwSetKeyCallback(handle_, keyCallback);
-    glfwSwapInterval(1);
     if (captureMouse) {
         glfwSetInputMode(handle_, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
         if (glfwRawMouseMotionSupported() == GLFW_TRUE) {
@@ -138,7 +137,5 @@ void Window::keyCallback(GLFWwindow* window, int key, int, int action, int) {
         self->console_.historyNext();
     }
 }
-
-void Window::swapBuffers() const { glfwSwapBuffers(handle_); }
 
 } // namespace eager

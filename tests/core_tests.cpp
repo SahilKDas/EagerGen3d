@@ -48,8 +48,17 @@ int main() {
     const VisibilityCuller unitCuller(Mat4::identity(), {0.0F, 0.0F, 0.0F}, 10.0F);
     assert(unitCuller.classify({{-0.5F, -0.5F, -0.5F}, {0.5F, 0.5F, 0.5F}}) == CullResult::visible);
     assert(unitCuller.classify({{2.0F, -0.5F, -0.5F}, {3.0F, 0.5F, 0.5F}}) == CullResult::frustum);
+    assert(unitCuller.classify({{-0.5F, -0.5F, -0.8F}, {0.5F, 0.5F, -0.2F}}) == CullResult::frustum);
     const VisibilityCuller shortCuller(Mat4::identity(), {0.0F, 0.0F, 0.0F}, 1.0F);
     assert(shortCuller.classify({{3.0F, -0.5F, -0.5F}, {4.0F, 0.5F, 0.5F}}) == CullResult::distance);
+
+    const Mat4 vulkanProjection = perspective(radians(90.0F), 1.0F, 0.1F, 100.0F);
+    const float nearClipZ = vulkanProjection.values[10] * -0.1F + vulkanProjection.values[14];
+    const float nearClipW = vulkanProjection.values[11] * -0.1F;
+    const float farClipZ = vulkanProjection.values[10] * -100.0F + vulkanProjection.values[14];
+    const float farClipW = vulkanProjection.values[11] * -100.0F;
+    assert(nearlyEqual(nearClipZ / nearClipW, 0.0F));
+    assert(nearlyEqual(farClipZ / farClipW, 1.0F));
 
     CommandConsole console;
     console.open();

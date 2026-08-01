@@ -2,215 +2,153 @@
 
 #include "world.hpp"
 
+#include <GLFW/glfw3.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <limits>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace eager {
 namespace {
 
-constexpr const char* vertexShaderSource = R"GLSL(
-#version 330 core
-layout(location = 0) in uvec2 aHorizontalPosition;
-layout(location = 1) in uint aHeight;
-layout(location = 2) in uint aMaterial;
-layout(location = 3) in ivec3 aNormal;
+constexpr VkDeviceSize stagingSliceBytes = Renderer::stagingRingBytes / Renderer::framesInFlight;
+constexpr VkDeviceSize effectsSliceBytes = Renderer::effectsCpuGpuBudgetBytes / Renderer::framesInFlight;
+constexpr std::array<const char*, 1> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+constexpr std::array<const char*, 1> validationLayers{"VK_LAYER_KHRONOS_validation"};
 
-uniform mat4 uViewProjection;
-uniform vec2 uChunkOrigin;
-uniform float uTime;
-uniform float uWindIntensity;
+#ifdef NDEBUG
+constexpr bool enableValidation = false;
+#else
+constexpr bool enableValidation = true;
+#endif
 
-out vec3 vColor;
-out vec3 vNormal;
-out float vAmbient;
-out float vDistance;
-out vec3 vWorldPosition;
-flat out uint vMaterial;
-
-void main() {
-    vec3 worldPosition = vec3(float(aHorizontalPosition.x) + uChunkOrigin.x,
-                              float(aHeight),
-                              float(aHorizontalPosition.y) + uChunkOrigin.y);
-    uint material = aMaterial;
-    vec3 normal = vec3(aNormal);
-    if (material == 4u && worldPosition.y > 52.5) {
-        float waveScale = 1.0 + uWindIntensity * 1.8;
-        worldPosition.y += sin(worldPosition.x * 0.31 + uTime * (0.85 + uWindIntensity)) * 0.035 * waveScale;
-        worldPosition.y += sin(worldPosition.z * 0.23 - uTime * 0.62) * 0.025 * waveScale;
-    }
-    float heightFactor = clamp(worldPosition.y / 72.0, 0.0, 1.0);
-    float variation = fract(sin(dot(worldPosition.xz, vec2(12.9898, 78.233))) * 43758.5453);
-    vec3 color;
-    if (material == 1u) {
-        color = normal.y > 0.5 ? mix(vec3(0.17, 0.46, 0.10), vec3(0.30, 0.67, 0.17), variation)
-                               : vec3(0.30, 0.35, 0.12);
-    } else if (material == 2u) {
-        color = mix(vec3(0.34, 0.22, 0.11), vec3(0.48, 0.32, 0.16), variation);
-    } else if (material == 3u) {
-        color = mix(vec3(0.20, 0.21, 0.23), vec3(0.48, 0.49, 0.50), heightFactor);
-    } else if (material == 4u) {
-        color = mix(vec3(0.035, 0.22, 0.37), vec3(0.08, 0.42, 0.62), variation);
-    } else if (material == 5u) {
-        color = mix(vec3(0.68, 0.55, 0.30), vec3(0.88, 0.75, 0.45), variation);
-    } else if (material == 6u) {
-        color = mix(vec3(0.69, 0.78, 0.82), vec3(0.94, 0.97, 0.98), normal.y * 0.5 + 0.5);
-    } else if (material == 7u) {
-        color = normal.y > 0.5 ? vec3(0.44, 0.29, 0.12) : vec3(0.31, 0.18, 0.07);
-    } else if (material == 8u) {
-        color = mix(vec3(0.07, 0.28, 0.06), vec3(0.18, 0.48, 0.10), variation);
-    } else if (material == 9u) {
-        color = mix(vec3(0.33, 0.34, 0.35), vec3(0.51, 0.47, 0.39), variation);
-    } else {
-        color = mix(vec3(0.08, 0.35, 0.12), vec3(0.15, 0.53, 0.20), variation);
-    }
-    vColor = color;
-    vNormal = normal;
-    vAmbient = normal.y > 0.5 ? 1.0 : (normal.y < -0.5 ? 0.59 : 0.80);
-    vWorldPosition = worldPosition;
-    vMaterial = material;
-    vec4 clipPosition = uViewProjection * vec4(worldPosition, 1.0);
-    gl_Position = clipPosition;
-    vDistance = clipPosition.w;
-}
-)GLSL";
-
-constexpr const char* fragmentShaderSource = R"GLSL(
-#version 330 core
-in vec3 vColor;
-in vec3 vNormal;
-in float vAmbient;
-in float vDistance;
-in vec3 vWorldPosition;
-flat in uint vMaterial;
-uniform vec3 uCameraPosition;
-uniform float uTime;
-uniform float uFogIntensity;
-uniform float uDarkness;
-uniform float uLightning;
-uniform float uRenderFogStart;
-uniform float uRenderFogEnd;
-out vec4 fragmentColor;
-
-void main() {
-    vec3 sunDirection = normalize(vec3(0.45, 0.82, 0.34));
-    vec3 normal = normalize(vNormal);
-    vec3 viewDirection = normalize(uCameraPosition - vWorldPosition);
-    float diffuse = 0.46 + 0.54 * max(dot(normal, sunDirection), 0.0);
-    float weatherLight = (1.0 - uDarkness * 0.62) + uLightning * 0.85;
-    vec3 lit = vColor * diffuse * vAmbient * weatherLight;
-    float alpha = 1.0;
-    if (vMaterial == 4u) {
-        float shimmer = sin(vWorldPosition.x * 0.45 + vWorldPosition.z * 0.37 + uTime * 1.5) * 0.035;
-        float specular = pow(max(dot(reflect(-sunDirection, normal), viewDirection), 0.0), 48.0);
-        float fresnel = pow(1.0 - max(dot(viewDirection, normal), 0.0), 3.0);
-        lit = (vColor * (0.72 + shimmer) + vec3(0.68, 0.86, 0.94) * specular * 0.75) * weatherLight;
-        lit = mix(lit, vec3(0.18, 0.52, 0.72), fresnel * 0.35);
-        alpha = mix(0.62, 0.78, fresnel);
-    } else if (vMaterial == 6u) {
-        float snowGlint = pow(max(dot(reflect(-sunDirection, normal), viewDirection), 0.0), 24.0);
-        lit += vec3(0.22, 0.25, 0.28) * snowGlint;
-    }
-    vec3 clearFog = vec3(0.49, 0.68, 0.84);
-    vec3 stormFog = vec3(0.22, 0.27, 0.32) + vec3(uLightning * 0.42);
-    vec3 fogColor = mix(clearFog, stormFog, clamp(uDarkness + uFogIntensity * 0.35, 0.0, 1.0));
-    float fogStart = mix(uRenderFogStart, 18.0, uFogIntensity);
-    float fogEnd = mix(uRenderFogEnd, 72.0, uFogIntensity);
-    float fog = smoothstep(fogStart, fogEnd, max(vDistance, 0.0));
-    fragmentColor = vec4(mix(lit, fogColor, fog), mix(alpha, 1.0, fog));
-}
-)GLSL";
-
-constexpr const char* weatherVertexShaderSource = R"GLSL(
-#version 330 core
-layout(location = 0) in vec3 aPosition;
-layout(location = 1) in float aAlpha;
-uniform mat4 uViewProjection;
-uniform float uPointSize;
-out float vAlpha;
-void main() {
-    gl_Position = uViewProjection * vec4(aPosition, 1.0);
-    gl_PointSize = uPointSize;
-    vAlpha = aAlpha;
-}
-)GLSL";
-
-constexpr const char* weatherFragmentShaderSource = R"GLSL(
-#version 330 core
-in float vAlpha;
-uniform int uWeatherKind;
-out vec4 fragmentColor;
-void main() {
-    if (uWeatherKind == 1) {
-        vec2 point = gl_PointCoord * 2.0 - 1.0;
-        float radius = length(point);
-        if (radius > 1.0) discard;
-        fragmentColor = vec4(0.92, 0.96, 1.0, vAlpha * (1.0 - smoothstep(0.65, 1.0, radius)));
-    } else {
-        fragmentColor = vec4(0.55, 0.74, 0.92, vAlpha);
+void require(VkResult result, std::string_view operation) {
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error(std::string(operation) + " failed with VkResult " +
+                                 std::to_string(static_cast<int>(result)));
     }
 }
-)GLSL";
 
-constexpr const char* uiVertexShaderSource = R"GLSL(
-#version 330 core
-layout(location = 0) in vec2 aPosition;
-uniform vec2 uScreenSize;
-uniform float uPointSize;
-void main() {
-    vec2 normalized = aPosition / uScreenSize;
-    gl_Position = vec4(normalized * 2.0 - 1.0, 0.0, 1.0);
-    gl_PointSize = uPointSize;
-}
-)GLSL";
-
-constexpr const char* uiFragmentShaderSource = R"GLSL(
-#version 330 core
-uniform vec4 uColor;
-out vec4 fragmentColor;
-void main() { fragmentColor = uColor; }
-)GLSL";
-
-GLuint compileShader(GLenum type, const char* source) {
-    const GLuint shader = gl::CreateShader(type);
-    gl::ShaderSource(shader, 1, &source, nullptr);
-    gl::CompileShader(shader);
-    GLint success{};
-    gl::GetShaderiv(shader, GL_COMPILE_STATUS, &success);
-    if (success != GL_TRUE) {
-        std::array<char, 2048> log{};
-        gl::GetShaderInfoLog(shader, static_cast<GLsizei>(log.size()), nullptr, log.data());
-        gl::DeleteShader(shader);
-        throw std::runtime_error(std::string("shader compilation failed: ") + log.data());
+VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                                             VkDebugUtilsMessageTypeFlagsEXT,
+                                             const VkDebugUtilsMessengerCallbackDataEXT* data,
+                                             void*) {
+    if (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+        std::cerr << "Vulkan validation: " << data->pMessage << '\n';
     }
-    return shader;
+    return VK_FALSE;
 }
 
-GLuint linkProgram(const char* vertexSource, const char* fragmentSource) {
-    const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
-    const GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
-    const GLuint program = gl::CreateProgram();
-    gl::AttachShader(program, vertexShader);
-    gl::AttachShader(program, fragmentShader);
-    gl::LinkProgram(program);
-    gl::DeleteShader(vertexShader);
-    gl::DeleteShader(fragmentShader);
-    GLint success{};
-    gl::GetProgramiv(program, GL_LINK_STATUS, &success);
-    if (success != GL_TRUE) {
-        std::array<char, 2048> log{};
-        gl::GetProgramInfoLog(program, static_cast<GLsizei>(log.size()), nullptr, log.data());
-        gl::DeleteProgram(program);
-        throw std::runtime_error(std::string("shader program link failed: ") + log.data());
+VkDebugUtilsMessengerCreateInfoEXT debugMessengerInfo() {
+    VkDebugUtilsMessengerCreateInfoEXT info{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    info.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    info.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                       VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                       VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    info.pfnUserCallback = debugCallback;
+    return info;
+}
+
+bool hasValidationLayer() {
+    std::uint32_t count{};
+    require(vkEnumerateInstanceLayerProperties(&count, nullptr), "enumerating instance layers");
+    std::vector<VkLayerProperties> layers(count);
+    require(vkEnumerateInstanceLayerProperties(&count, layers.data()), "enumerating instance layers");
+    return std::any_of(layers.begin(), layers.end(), [](const VkLayerProperties& layer) {
+        return std::strcmp(layer.layerName, validationLayers.front()) == 0;
+    });
+}
+
+struct QueueFamilies {
+    std::optional<std::uint32_t> graphics;
+    std::optional<std::uint32_t> present;
+
+    [[nodiscard]] bool complete() const { return graphics.has_value() && present.has_value(); }
+};
+
+QueueFamilies findQueueFamilies(VkPhysicalDevice device, VkSurfaceKHR surface) {
+    std::uint32_t count{};
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> properties(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, properties.data());
+    QueueFamilies result;
+    for (std::uint32_t index = 0; index < count; ++index) {
+        if ((properties[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
+            result.graphics = index;
+        }
+        VkBool32 presentSupport{};
+        require(vkGetPhysicalDeviceSurfaceSupportKHR(device, index, surface, &presentSupport),
+                "querying presentation support");
+        if (presentSupport == VK_TRUE) {
+            result.present = index;
+        }
+        if (result.complete()) {
+            break;
+        }
     }
-    return program;
+    return result;
+}
+
+struct SwapchainSupport {
+    VkSurfaceCapabilitiesKHR capabilities{};
+    std::vector<VkSurfaceFormatKHR> formats;
+    std::vector<VkPresentModeKHR> presentModes;
+};
+
+SwapchainSupport querySwapchainSupport(VkPhysicalDevice device, VkSurfaceKHR surface) {
+    SwapchainSupport support;
+    require(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &support.capabilities),
+            "querying surface capabilities");
+    std::uint32_t formatCount{};
+    require(vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr),
+            "querying surface formats");
+    support.formats.resize(formatCount);
+    if (formatCount != 0) {
+        require(vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, support.formats.data()),
+                "querying surface formats");
+    }
+    std::uint32_t modeCount{};
+    require(vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &modeCount, nullptr),
+            "querying present modes");
+    support.presentModes.resize(modeCount);
+    if (modeCount != 0) {
+        require(vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &modeCount,
+                                                          support.presentModes.data()),
+                "querying present modes");
+    }
+    return support;
+}
+
+bool supportsDeviceExtensions(VkPhysicalDevice device) {
+    std::uint32_t count{};
+    require(vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr),
+            "enumerating device extensions");
+    std::vector<VkExtensionProperties> available(count);
+    require(vkEnumerateDeviceExtensionProperties(device, nullptr, &count, available.data()),
+            "enumerating device extensions");
+    for (const char* requiredExtension : deviceExtensions) {
+        if (std::none_of(available.begin(), available.end(), [requiredExtension](const auto& extension) {
+                return std::strcmp(extension.extensionName, requiredExtension) == 0;
+            })) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::uint32_t particleHash(std::uint32_t value) {
@@ -226,6 +164,10 @@ float particleUnit(std::uint32_t index, std::uint32_t salt) {
 }
 
 float wrapUnit(float value) { return value - std::floor(value); }
+
+std::size_t alignUp(std::size_t value, std::size_t alignment) {
+    return (value + alignment - 1) & ~(alignment - 1);
+}
 
 using Glyph = std::array<std::uint8_t, 7>;
 
@@ -285,142 +227,705 @@ Glyph glyphRows(char character) {
 
 } // namespace
 
-Renderer::Renderer() {
-    gl::load();
-    program_ = compileProgram();
-    viewProjectionLocation_ = gl::GetUniformLocation(program_, "uViewProjection");
-    chunkOriginLocation_ = gl::GetUniformLocation(program_, "uChunkOrigin");
-    cameraPositionLocation_ = gl::GetUniformLocation(program_, "uCameraPosition");
-    timeLocation_ = gl::GetUniformLocation(program_, "uTime");
-    fogIntensityLocation_ = gl::GetUniformLocation(program_, "uFogIntensity");
-    darknessLocation_ = gl::GetUniformLocation(program_, "uDarkness");
-    lightningLocation_ = gl::GetUniformLocation(program_, "uLightning");
-    windIntensityLocation_ = gl::GetUniformLocation(program_, "uWindIntensity");
-    renderFogStartLocation_ = gl::GetUniformLocation(program_, "uRenderFogStart");
-    renderFogEndLocation_ = gl::GetUniformLocation(program_, "uRenderFogEnd");
-    createEffectsResources();
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
-    glFrontFace(GL_CCW);
-    glEnable(GL_PROGRAM_POINT_SIZE);
+static_assert(sizeof(Vertex) == 8);
+
+Renderer::Renderer(GLFWwindow* window) : window_(window) {
+    static_assert(sizeof(TerrainPush) == 112);
+    static_assert(sizeof(WeatherPush) == 80);
+    static_assert(sizeof(UiPush) == 32);
+    static_assert(2 * (maximumWeatherVertices * sizeof(WeatherVertex) +
+                       WeatherSystem::snowParticleCapacity * sizeof(WeatherVertex) +
+                       maximumUiVertices * sizeof(UiVertex)) <= effectsCpuGpuBudgetBytes);
+    if (window_ == nullptr) {
+        throw std::invalid_argument("Vulkan renderer requires a GLFW window");
+    }
     meshes_.reserve(2'500);
     waterDrawOrder_.reserve(2'500);
     meshBuildOrder_.reserve(2'500);
     visibleDrawOrder_.reserve(2'500);
-}
-
-Renderer::~Renderer() {
-    while (!meshes_.empty()) {
-        erase(meshes_.begin()->first);
-    }
-    if (program_ != 0) {
-        gl::DeleteProgram(program_);
-    }
-    if (weatherVbo_ != 0) gl::DeleteBuffers(1, &weatherVbo_);
-    if (weatherVao_ != 0) gl::DeleteVertexArrays(1, &weatherVao_);
-    if (weatherProgram_ != 0) gl::DeleteProgram(weatherProgram_);
-    if (uiVbo_ != 0) gl::DeleteBuffers(1, &uiVbo_);
-    if (uiVao_ != 0) gl::DeleteVertexArrays(1, &uiVao_);
-    if (uiProgram_ != 0) gl::DeleteProgram(uiProgram_);
-}
-
-GLuint Renderer::compileProgram() const {
-    return linkProgram(vertexShaderSource, fragmentShaderSource);
-}
-
-void Renderer::createEffectsResources() {
-    weatherProgram_ = linkProgram(weatherVertexShaderSource, weatherFragmentShaderSource);
-    weatherViewProjectionLocation_ = gl::GetUniformLocation(weatherProgram_, "uViewProjection");
-    weatherPointSizeLocation_ = gl::GetUniformLocation(weatherProgram_, "uPointSize");
-    weatherKindLocation_ = gl::GetUniformLocation(weatherProgram_, "uWeatherKind");
-    gl::GenVertexArrays(1, &weatherVao_);
-    gl::GenBuffers(1, &weatherVbo_);
-    gl::BindVertexArray(weatherVao_);
-    gl::BindBuffer(GL_ARRAY_BUFFER, weatherVbo_);
-    gl::BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(maximumWeatherVertices * sizeof(WeatherVertex)),
-                   nullptr, GL_DYNAMIC_DRAW);
-    gl::EnableVertexAttribArray(0);
-    gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(WeatherVertex), nullptr);
-    gl::EnableVertexAttribArray(1);
-    gl::VertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, sizeof(WeatherVertex),
-                            reinterpret_cast<const void*>(offsetof(WeatherVertex, alpha)));
-
-    uiProgram_ = linkProgram(uiVertexShaderSource, uiFragmentShaderSource);
-    uiScreenSizeLocation_ = gl::GetUniformLocation(uiProgram_, "uScreenSize");
-    uiPointSizeLocation_ = gl::GetUniformLocation(uiProgram_, "uPointSize");
-    uiColorLocation_ = gl::GetUniformLocation(uiProgram_, "uColor");
-    gl::GenVertexArrays(1, &uiVao_);
-    gl::GenBuffers(1, &uiVbo_);
-    gl::BindVertexArray(uiVao_);
-    gl::BindBuffer(GL_ARRAY_BUFFER, uiVbo_);
-    gl::BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(maximumUiVertices * sizeof(UiVertex)), nullptr,
-                   GL_DYNAMIC_DRAW);
-    gl::EnableVertexAttribArray(0);
-    gl::VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(UiVertex), nullptr);
-    gl::BindVertexArray(0);
-
+    pendingCopies_.reserve(8);
     weatherVertices_.reserve(maximumWeatherVertices);
     uiVertices_.reserve(maximumUiVertices);
+    for (FrameResources& frame : frames_) {
+        frame.retiredAllocations.reserve(2'500);
+    }
+
+    try {
+        createInstance();
+        createDebugMessenger();
+        createSurface();
+        pickPhysicalDevice();
+        createDevice();
+        createCommandResources();
+        createPersistentBuffers();
+        createSyncObjects();
+        int width{};
+        int height{};
+        glfwGetFramebufferSize(window_, &width, &height);
+        createSwapchainResources(std::max(width, 1), std::max(height, 1));
+    } catch (...) {
+        cleanup();
+        throw;
+    }
+}
+
+Renderer::~Renderer() { cleanup(); }
+
+void Renderer::cleanup() noexcept {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+    }
+    destroySwapchainResources();
+    destroyBuffer(effectsBuffer_);
+    destroyBuffer(stagingBuffer_);
+    destroyBuffer(meshBuffer_);
+    if (device_ != VK_NULL_HANDLE) {
+        for (FrameResources& frame : frames_) {
+            if (frame.imageAvailable != VK_NULL_HANDLE) vkDestroySemaphore(device_, frame.imageAvailable, nullptr);
+            if (frame.inFlight != VK_NULL_HANDLE) vkDestroyFence(device_, frame.inFlight, nullptr);
+        }
+        if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, commandPool_, nullptr);
+        vkDestroyDevice(device_, nullptr);
+        device_ = VK_NULL_HANDLE;
+    }
+    if (surface_ != VK_NULL_HANDLE && instance_ != VK_NULL_HANDLE) {
+        vkDestroySurfaceKHR(instance_, surface_, nullptr);
+        surface_ = VK_NULL_HANDLE;
+    }
+    if (debugMessenger_ != VK_NULL_HANDLE) {
+        const auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+            vkGetInstanceProcAddr(instance_, "vkDestroyDebugUtilsMessengerEXT"));
+        if (destroy != nullptr) destroy(instance_, debugMessenger_, nullptr);
+        debugMessenger_ = VK_NULL_HANDLE;
+    }
+    if (instance_ != VK_NULL_HANDLE) {
+        vkDestroyInstance(instance_, nullptr);
+        instance_ = VK_NULL_HANDLE;
+    }
+}
+
+void Renderer::createInstance() {
+    if (enableValidation && !hasValidationLayer()) {
+        throw std::runtime_error("VK_LAYER_KHRONOS_validation is required by debug builds");
+    }
+    VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    application.pApplicationName = "EagerGen3D";
+    application.applicationVersion = VK_MAKE_API_VERSION(0, 0, 2, 0);
+    application.pEngineName = "Eager Vulkan Core";
+    application.engineVersion = VK_MAKE_API_VERSION(0, 0, 2, 0);
+    application.apiVersion = VK_API_VERSION_1_3;
+
+    std::uint32_t glfwExtensionCount{};
+    const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    if (glfwExtensions == nullptr || glfwExtensionCount == 0) {
+        throw std::runtime_error("GLFW returned no Vulkan instance extensions");
+    }
+    std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
+    if (enableValidation) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+
+    VkDebugUtilsMessengerCreateInfoEXT debugInfo = debugMessengerInfo();
+    VkInstanceCreateInfo createInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    createInfo.pApplicationInfo = &application;
+    createInfo.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+    createInfo.ppEnabledExtensionNames = extensions.data();
+    if (enableValidation) {
+        createInfo.enabledLayerCount = static_cast<std::uint32_t>(validationLayers.size());
+        createInfo.ppEnabledLayerNames = validationLayers.data();
+        createInfo.pNext = &debugInfo;
+    }
+    require(vkCreateInstance(&createInfo, nullptr, &instance_), "creating Vulkan 1.3 instance");
+}
+
+void Renderer::createDebugMessenger() {
+    if (!enableValidation) return;
+    const auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+        vkGetInstanceProcAddr(instance_, "vkCreateDebugUtilsMessengerEXT"));
+    if (create == nullptr) throw std::runtime_error("VK_EXT_debug_utils entry point is unavailable");
+    VkDebugUtilsMessengerCreateInfoEXT info = debugMessengerInfo();
+    require(create(instance_, &info, nullptr, &debugMessenger_), "creating Vulkan debug messenger");
+}
+
+void Renderer::createSurface() {
+    require(glfwCreateWindowSurface(instance_, window_, nullptr, &surface_), "creating GLFW Vulkan surface");
+}
+
+void Renderer::pickPhysicalDevice() {
+    std::uint32_t count{};
+    require(vkEnumeratePhysicalDevices(instance_, &count, nullptr), "enumerating Vulkan devices");
+    if (count == 0) throw std::runtime_error("no Vulkan physical devices found");
+    std::vector<VkPhysicalDevice> devices(count);
+    require(vkEnumeratePhysicalDevices(instance_, &count, devices.data()), "enumerating Vulkan devices");
+
+    int bestScore = -1;
+    for (VkPhysicalDevice candidate : devices) {
+        VkPhysicalDeviceProperties properties{};
+        VkPhysicalDeviceVulkan13Features features13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &features13;
+        vkGetPhysicalDeviceProperties(candidate, &properties);
+        vkGetPhysicalDeviceFeatures2(candidate, &features);
+        if (properties.apiVersion < VK_API_VERSION_1_3 || features.features.largePoints != VK_TRUE ||
+            features13.shaderDemoteToHelperInvocation != VK_TRUE ||
+            !findQueueFamilies(candidate, surface_).complete() || !supportsDeviceExtensions(candidate)) {
+            continue;
+        }
+        const SwapchainSupport support = querySwapchainSupport(candidate, surface_);
+        if (support.formats.empty() || support.presentModes.empty()) continue;
+        VkFormatProperties normalFormat{};
+        vkGetPhysicalDeviceFormatProperties(candidate, VK_FORMAT_R8G8B8_SINT, &normalFormat);
+        if ((normalFormat.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) == 0) continue;
+        const int score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 10'000 :
+                          properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 5'000 : 1'000;
+        if (score > bestScore) {
+            bestScore = score;
+            physicalDevice_ = candidate;
+        }
+    }
+    if (physicalDevice_ == VK_NULL_HANDLE) {
+        throw std::runtime_error("no Vulkan 1.3 device supports swapchain, large points, and packed normals");
+    }
+    const QueueFamilies families = findQueueFamilies(physicalDevice_, surface_);
+    graphicsQueueFamily_ = *families.graphics;
+    presentQueueFamily_ = *families.present;
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memoryProperties_);
+}
+
+void Renderer::createDevice() {
+    const float priority = 1.0F;
+    const std::set<std::uint32_t> uniqueFamilies{graphicsQueueFamily_, presentQueueFamily_};
+    std::vector<VkDeviceQueueCreateInfo> queues;
+    for (const std::uint32_t family : uniqueFamilies) {
+        VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        queue.queueFamilyIndex = family;
+        queue.queueCount = 1;
+        queue.pQueuePriorities = &priority;
+        queues.push_back(queue);
+    }
+    VkPhysicalDeviceFeatures features{};
+    features.largePoints = VK_TRUE;
+    VkPhysicalDeviceVulkan13Features features13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    features13.shaderDemoteToHelperInvocation = VK_TRUE;
+    VkDeviceCreateInfo createInfo{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    createInfo.pNext = &features13;
+    createInfo.queueCreateInfoCount = static_cast<std::uint32_t>(queues.size());
+    createInfo.pQueueCreateInfos = queues.data();
+    createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+    createInfo.ppEnabledExtensionNames = deviceExtensions.data();
+    createInfo.pEnabledFeatures = &features;
+    require(vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_), "creating Vulkan device");
+    vkGetDeviceQueue(device_, graphicsQueueFamily_, 0, &graphicsQueue_);
+    vkGetDeviceQueue(device_, presentQueueFamily_, 0, &presentQueue_);
+}
+
+void Renderer::createCommandResources() {
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    pool.queueFamilyIndex = graphicsQueueFamily_;
+    require(vkCreateCommandPool(device_, &pool, nullptr, &commandPool_), "creating Vulkan command pool");
+    std::array<VkCommandBuffer, framesInFlight> commands{};
+    VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    allocate.commandPool = commandPool_;
+    allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocate.commandBufferCount = framesInFlight;
+    require(vkAllocateCommandBuffers(device_, &allocate, commands.data()), "allocating Vulkan command buffers");
+    for (std::uint32_t index = 0; index < framesInFlight; ++index) {
+        frames_[index].commandBuffer = commands[index];
+    }
+}
+
+Renderer::Buffer Renderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                                        VkMemoryPropertyFlags properties, bool map) {
+    Buffer buffer;
+    buffer.size = size;
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = size;
+    info.usage = usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    require(vkCreateBuffer(device_, &info, nullptr, &buffer.handle), "creating Vulkan buffer");
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(device_, buffer.handle, &requirements);
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, properties);
+    require(vkAllocateMemory(device_, &allocation, nullptr, &buffer.memory), "allocating Vulkan buffer memory");
+    require(vkBindBufferMemory(device_, buffer.handle, buffer.memory, 0), "binding Vulkan buffer memory");
+    if (map) {
+        require(vkMapMemory(device_, buffer.memory, 0, size, 0, &buffer.mapped), "mapping Vulkan buffer memory");
+    }
+    return buffer;
+}
+
+void Renderer::destroyBuffer(Buffer& buffer) {
+    if (device_ == VK_NULL_HANDLE) return;
+    if (buffer.mapped != nullptr) vkUnmapMemory(device_, buffer.memory);
+    if (buffer.handle != VK_NULL_HANDLE) vkDestroyBuffer(device_, buffer.handle, nullptr);
+    if (buffer.memory != VK_NULL_HANDLE) vkFreeMemory(device_, buffer.memory, nullptr);
+    buffer = {};
+}
+
+std::uint32_t Renderer::findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const {
+    for (std::uint32_t index = 0; index < memoryProperties_.memoryTypeCount; ++index) {
+        if ((typeBits & (1U << index)) != 0 &&
+            (memoryProperties_.memoryTypes[index].propertyFlags & properties) == properties) {
+            return index;
+        }
+    }
+    throw std::runtime_error("no compatible Vulkan memory type found");
+}
+
+void Renderer::createPersistentBuffers() {
+    meshBuffer_ = createBuffer(gpuMeshBudgetBytes,
+                               VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false);
+    stagingBuffer_ = createBuffer(stagingRingBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, true);
+    effectsBuffer_ = createBuffer(effectsCpuGpuBudgetBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, true);
+}
+
+void Renderer::createSyncObjects() {
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    for (FrameResources& frame : frames_) {
+        require(vkCreateSemaphore(device_, &semaphore, nullptr, &frame.imageAvailable),
+                "creating image-available semaphore");
+        require(vkCreateFence(device_, &fence, nullptr, &frame.inFlight), "creating frame fence");
+    }
+}
+
+void Renderer::createSwapchainResources(int framebufferWidth, int framebufferHeight) {
+    const SwapchainSupport support = querySwapchainSupport(physicalDevice_, surface_);
+    auto format = support.formats.front();
+    for (const VkSurfaceFormatKHR candidate : support.formats) {
+        if (candidate.format == VK_FORMAT_B8G8R8A8_SRGB &&
+            candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            format = candidate;
+            break;
+        }
+    }
+    VkExtent2D extent{};
+    if (support.capabilities.currentExtent.width != std::numeric_limits<std::uint32_t>::max()) {
+        extent = support.capabilities.currentExtent;
+    } else {
+        extent.width = std::clamp(static_cast<std::uint32_t>(framebufferWidth),
+                                  support.capabilities.minImageExtent.width,
+                                  support.capabilities.maxImageExtent.width);
+        extent.height = std::clamp(static_cast<std::uint32_t>(framebufferHeight),
+                                   support.capabilities.minImageExtent.height,
+                                   support.capabilities.maxImageExtent.height);
+    }
+    std::uint32_t imageCount = support.capabilities.minImageCount + 1;
+    if (support.capabilities.maxImageCount != 0) imageCount = std::min(imageCount, support.capabilities.maxImageCount);
+    imageCount = std::max(support.capabilities.minImageCount, std::min(imageCount, 3U));
+
+    VkSwapchainCreateInfoKHR createInfo{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    createInfo.surface = surface_;
+    createInfo.minImageCount = imageCount;
+    createInfo.imageFormat = format.format;
+    createInfo.imageColorSpace = format.colorSpace;
+    createInfo.imageExtent = extent;
+    createInfo.imageArrayLayers = 1;
+    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    const std::array<std::uint32_t, 2> families{graphicsQueueFamily_, presentQueueFamily_};
+    if (graphicsQueueFamily_ != presentQueueFamily_) {
+        createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+        createInfo.queueFamilyIndexCount = static_cast<std::uint32_t>(families.size());
+        createInfo.pQueueFamilyIndices = families.data();
+    } else {
+        createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    }
+    createInfo.preTransform = support.capabilities.currentTransform;
+    createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    createInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    createInfo.clipped = VK_TRUE;
+    require(vkCreateSwapchainKHR(device_, &createInfo, nullptr, &swapchain_), "creating Vulkan swapchain");
+
+    swapchainFormat_ = format.format;
+    swapchainExtent_ = extent;
+    require(vkGetSwapchainImagesKHR(device_, swapchain_, &imageCount, nullptr), "querying swapchain images");
+    swapchainImages_.resize(imageCount);
+    require(vkGetSwapchainImagesKHR(device_, swapchain_, &imageCount, swapchainImages_.data()),
+            "querying swapchain images");
+    renderFinishedSemaphores_.resize(imageCount);
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (VkSemaphore& renderFinished : renderFinishedSemaphores_) {
+        require(vkCreateSemaphore(device_, &semaphore, nullptr, &renderFinished),
+                "creating per-image render-finished semaphore");
+    }
+    swapchainImageViews_.resize(imageCount);
+    for (std::size_t index = 0; index < swapchainImages_.size(); ++index) {
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        view.image = swapchainImages_[index];
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.format = swapchainFormat_;
+        view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view.subresourceRange.levelCount = 1;
+        view.subresourceRange.layerCount = 1;
+        require(vkCreateImageView(device_, &view, nullptr, &swapchainImageViews_[index]),
+                "creating swapchain image view");
+    }
+
+    constexpr std::array<VkFormat, 3> depthCandidates{
+        VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT};
+    for (const VkFormat candidate : depthCandidates) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(physicalDevice_, candidate, &properties);
+        if ((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+            depthFormat_ = candidate;
+            break;
+        }
+    }
+    if (depthFormat_ == VK_FORMAT_UNDEFINED) throw std::runtime_error("no Vulkan depth format available");
+    createRenderPass();
+    createPipelines();
+
+    depthTargets_.resize(imageCount);
+    for (DepthTarget& target : depthTargets_) {
+        VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        image.imageType = VK_IMAGE_TYPE_2D;
+        image.extent = {swapchainExtent_.width, swapchainExtent_.height, 1};
+        image.mipLevels = 1;
+        image.arrayLayers = 1;
+        image.format = depthFormat_;
+        image.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        image.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        image.samples = VK_SAMPLE_COUNT_1_BIT;
+        image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        require(vkCreateImage(device_, &image, nullptr, &target.image), "creating depth image");
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device_, target.image, &requirements);
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize = requirements.size;
+        allocation.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        require(vkAllocateMemory(device_, &allocation, nullptr, &target.memory), "allocating depth memory");
+        require(vkBindImageMemory(device_, target.image, target.memory, 0), "binding depth memory");
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        view.image = target.image;
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.format = depthFormat_;
+        view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        view.subresourceRange.levelCount = 1;
+        view.subresourceRange.layerCount = 1;
+        require(vkCreateImageView(device_, &view, nullptr, &target.view), "creating depth image view");
+    }
+    createFramebuffers();
+    imageFences_.assign(imageCount, VK_NULL_HANDLE);
+}
+
+void Renderer::createRenderPass() {
+    VkAttachmentDescription color{};
+    color.format = swapchainFormat_;
+    color.samples = VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAttachmentDescription depth{};
+    depth.format = depthFormat_;
+    depth.samples = VK_SAMPLE_COUNT_1_BIT;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    const std::array<VkAttachmentDescription, 2> attachments{color, depth};
+    VkAttachmentReference colorReference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference depthReference{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &colorReference;
+    subpass.pDepthStencilAttachment = &depthReference;
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    dependency.dstStageMask = dependency.srcStageMask;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    info.attachmentCount = static_cast<std::uint32_t>(attachments.size());
+    info.pAttachments = attachments.data();
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = 1;
+    info.pDependencies = &dependency;
+    require(vkCreateRenderPass(device_, &info, nullptr, &renderPass_), "creating Vulkan render pass");
+}
+
+VkShaderModule Renderer::loadShader(const char* filename) const {
+    const std::filesystem::path path = std::filesystem::path(EAGERGEN3D_SHADER_DIR) / filename;
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input) throw std::runtime_error("cannot open SPIR-V shader: " + path.string());
+    const std::streamsize size = input.tellg();
+    if (size <= 0 || size % 4 != 0) throw std::runtime_error("invalid SPIR-V shader: " + path.string());
+    std::vector<std::uint32_t> code(static_cast<std::size_t>(size) / sizeof(std::uint32_t));
+    input.seekg(0);
+    input.read(reinterpret_cast<char*>(code.data()), size);
+    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    info.codeSize = static_cast<std::size_t>(size);
+    info.pCode = code.data();
+    VkShaderModule shader{};
+    require(vkCreateShaderModule(device_, &info, nullptr, &shader), "creating shader module");
+    return shader;
+}
+
+VkPipeline Renderer::createPipeline(VkShaderModule vertexShader, VkShaderModule fragmentShader,
+                                    VkPrimitiveTopology topology, bool depthTest, bool depthWrite,
+                                    bool blend, bool cull, bool terrainVertexInput,
+                                    bool weatherVertexInput, VkPipelineLayout layout) const {
+    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
+         vertexShader, "main", nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
+         fragmentShader, "main", nullptr},
+    }};
+    VkVertexInputBindingDescription binding{};
+    std::array<VkVertexInputAttributeDescription, 4> attributes{};
+    std::uint32_t attributeCount{};
+    if (terrainVertexInput) {
+        binding = {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        attributes[0] = {0, 0, VK_FORMAT_R8G8_UINT, 0};
+        attributes[1] = {1, 0, VK_FORMAT_R16_UINT, 2};
+        attributes[2] = {2, 0, VK_FORMAT_R8_UINT, 4};
+        attributes[3] = {3, 0, VK_FORMAT_R8G8B8_SINT, 5};
+        attributeCount = 4;
+    } else if (weatherVertexInput) {
+        binding = {0, sizeof(WeatherVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        attributes[0] = {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0};
+        attributeCount = 1;
+    } else {
+        binding = {0, sizeof(UiVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        attributes[0] = {0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
+        attributeCount = 1;
+    }
+    VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    vertexInput.vertexBindingDescriptionCount = 1;
+    vertexInput.pVertexBindingDescriptions = &binding;
+    vertexInput.vertexAttributeDescriptionCount = attributeCount;
+    vertexInput.pVertexAttributeDescriptions = attributes.data();
+    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    assembly.topology = topology;
+    VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = cull ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth = 1.0F;
+    VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    depth.depthTestEnable = depthTest;
+    depth.depthWriteEnable = depthWrite;
+    depth.depthCompareOp = VK_COMPARE_OP_LESS;
+    VkPipelineColorBlendAttachmentState blendAttachment{};
+    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                     VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    blendAttachment.blendEnable = blend;
+    blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+    blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    VkPipelineColorBlendStateCreateInfo colorBlend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    colorBlend.attachmentCount = 1;
+    colorBlend.pAttachments = &blendAttachment;
+    constexpr std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dynamic.dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size());
+    dynamic.pDynamicStates = dynamicStates.data();
+    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    info.stageCount = static_cast<std::uint32_t>(stages.size());
+    info.pStages = stages.data();
+    info.pVertexInputState = &vertexInput;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &multisample;
+    info.pDepthStencilState = &depth;
+    info.pColorBlendState = &colorBlend;
+    info.pDynamicState = &dynamic;
+    info.layout = layout;
+    info.renderPass = renderPass_;
+    VkPipeline pipeline{};
+    require(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
+            "creating Vulkan graphics pipeline");
+    return pipeline;
+}
+
+void Renderer::createPipelines() {
+    auto createLayout = [&](std::uint32_t size, VkPipelineLayout& layout) {
+        VkPushConstantRange range{};
+        range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        range.size = size;
+        VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        info.pushConstantRangeCount = 1;
+        info.pPushConstantRanges = &range;
+        require(vkCreatePipelineLayout(device_, &info, nullptr, &layout), "creating pipeline layout");
+    };
+    createLayout(sizeof(TerrainPush), terrainPipelineLayout_);
+    createLayout(sizeof(WeatherPush), weatherPipelineLayout_);
+    createLayout(sizeof(UiPush), uiPipelineLayout_);
+
+    const VkShaderModule terrainVertex = loadShader("terrain.vert.spv");
+    const VkShaderModule terrainFragment = loadShader("terrain.frag.spv");
+    const VkShaderModule weatherVertex = loadShader("weather.vert.spv");
+    const VkShaderModule weatherFragment = loadShader("weather.frag.spv");
+    const VkShaderModule uiVertex = loadShader("ui.vert.spv");
+    const VkShaderModule uiFragment = loadShader("ui.frag.spv");
+    try {
+        opaquePipeline_ = createPipeline(terrainVertex, terrainFragment, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                         true, true, false, true, true, false, terrainPipelineLayout_);
+        waterPipeline_ = createPipeline(terrainVertex, terrainFragment, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                        true, false, true, false, true, false, terrainPipelineLayout_);
+        rainPipeline_ = createPipeline(weatherVertex, weatherFragment, VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
+                                       true, false, true, false, false, true, weatherPipelineLayout_);
+        snowPipeline_ = createPipeline(weatherVertex, weatherFragment, VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
+                                       true, false, true, false, false, true, weatherPipelineLayout_);
+        uiTrianglePipeline_ = createPipeline(uiVertex, uiFragment, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                             false, false, true, false, false, false, uiPipelineLayout_);
+        uiPointPipeline_ = createPipeline(uiVertex, uiFragment, VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
+                                          false, false, true, false, false, false, uiPipelineLayout_);
+    } catch (...) {
+        vkDestroyShaderModule(device_, terrainVertex, nullptr);
+        vkDestroyShaderModule(device_, terrainFragment, nullptr);
+        vkDestroyShaderModule(device_, weatherVertex, nullptr);
+        vkDestroyShaderModule(device_, weatherFragment, nullptr);
+        vkDestroyShaderModule(device_, uiVertex, nullptr);
+        vkDestroyShaderModule(device_, uiFragment, nullptr);
+        throw;
+    }
+    vkDestroyShaderModule(device_, terrainVertex, nullptr);
+    vkDestroyShaderModule(device_, terrainFragment, nullptr);
+    vkDestroyShaderModule(device_, weatherVertex, nullptr);
+    vkDestroyShaderModule(device_, weatherFragment, nullptr);
+    vkDestroyShaderModule(device_, uiVertex, nullptr);
+    vkDestroyShaderModule(device_, uiFragment, nullptr);
+}
+
+void Renderer::createFramebuffers() {
+    framebuffers_.resize(swapchainImages_.size());
+    for (std::size_t index = 0; index < framebuffers_.size(); ++index) {
+        const std::array<VkImageView, 2> attachments{swapchainImageViews_[index], depthTargets_[index].view};
+        VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        info.renderPass = renderPass_;
+        info.attachmentCount = static_cast<std::uint32_t>(attachments.size());
+        info.pAttachments = attachments.data();
+        info.width = swapchainExtent_.width;
+        info.height = swapchainExtent_.height;
+        info.layers = 1;
+        require(vkCreateFramebuffer(device_, &info, nullptr, &framebuffers_[index]),
+                "creating Vulkan framebuffer");
+    }
+}
+
+void Renderer::destroySwapchainResources() {
+    if (device_ == VK_NULL_HANDLE) return;
+    for (VkFramebuffer framebuffer : framebuffers_) vkDestroyFramebuffer(device_, framebuffer, nullptr);
+    framebuffers_.clear();
+    for (DepthTarget& target : depthTargets_) {
+        if (target.view != VK_NULL_HANDLE) vkDestroyImageView(device_, target.view, nullptr);
+        if (target.image != VK_NULL_HANDLE) vkDestroyImage(device_, target.image, nullptr);
+        if (target.memory != VK_NULL_HANDLE) vkFreeMemory(device_, target.memory, nullptr);
+    }
+    depthTargets_.clear();
+    for (VkPipeline pipeline : {opaquePipeline_, waterPipeline_, rainPipeline_, snowPipeline_,
+                                uiTrianglePipeline_, uiPointPipeline_}) {
+        if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device_, pipeline, nullptr);
+    }
+    opaquePipeline_ = waterPipeline_ = rainPipeline_ = snowPipeline_ = VK_NULL_HANDLE;
+    uiTrianglePipeline_ = uiPointPipeline_ = VK_NULL_HANDLE;
+    for (VkPipelineLayout layout : {terrainPipelineLayout_, weatherPipelineLayout_, uiPipelineLayout_}) {
+        if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, layout, nullptr);
+    }
+    terrainPipelineLayout_ = weatherPipelineLayout_ = uiPipelineLayout_ = VK_NULL_HANDLE;
+    if (renderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, renderPass_, nullptr);
+    renderPass_ = VK_NULL_HANDLE;
+    for (VkImageView view : swapchainImageViews_) vkDestroyImageView(device_, view, nullptr);
+    swapchainImageViews_.clear();
+    swapchainImages_.clear();
+    imageFences_.clear();
+    for (VkSemaphore semaphore : renderFinishedSemaphores_) {
+        vkDestroySemaphore(device_, semaphore, nullptr);
+    }
+    renderFinishedSemaphores_.clear();
+    if (swapchain_ != VK_NULL_HANDLE) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
+    swapchain_ = VK_NULL_HANDLE;
+}
+
+void Renderer::releaseRetiredAllocations(FrameResources& frame) {
+    for (const ArenaAllocation allocation : frame.retiredAllocations) meshArena_.release(allocation);
+    frame.retiredAllocations.clear();
+}
+
+void Renderer::recreateSwapchain(int framebufferWidth, int framebufferHeight) {
+    require(vkDeviceWaitIdle(device_), "waiting for swapchain recreation");
+    for (FrameResources& frame : frames_) releaseRetiredAllocations(frame);
+    destroySwapchainResources();
+    createSwapchainResources(framebufferWidth, framebufferHeight);
+}
+
+void Renderer::prepareCurrentFrame() {
+    if (framePrepared_) return;
+    FrameResources& frame = frames_[currentFrame_];
+    require(vkWaitForFences(device_, 1, &frame.inFlight, VK_TRUE, UINT64_MAX), "waiting for frame fence");
+    releaseRetiredAllocations(frame);
+    pendingCopies_.clear();
+    stagingWriteOffset_ = static_cast<VkDeviceSize>(currentFrame_) * stagingSliceBytes;
+    effectWriteOffset_ = static_cast<VkDeviceSize>(currentFrame_) * effectsSliceBytes;
+    framePrepared_ = true;
 }
 
 void Renderer::erase(ChunkCoord coordinate) {
     const auto iterator = meshes_.find(coordinate);
-    if (iterator == meshes_.end()) {
-        return;
-    }
-    const std::size_t removedBytes = iterator->second.bytes();
-    deleteBuffer(iterator->second.opaque);
-    deleteBuffer(iterator->second.water);
-    gpuMeshBytes_ -= removedBytes;
+    if (iterator == meshes_.end()) return;
+    frames_[currentFrame_].retiredAllocations.push_back(iterator->second.allocation);
+    gpuMeshBytes_ -= iterator->second.bytes();
     meshes_.erase(iterator);
 }
 
-void Renderer::deleteBuffer(GpuBuffer& buffer) {
-    if (buffer.vbo != 0) {
-        gl::DeleteBuffers(1, &buffer.vbo);
+bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh) {
+    const std::size_t opaqueBytes = mesh.opaqueVertices.size() * sizeof(Vertex);
+    const std::size_t waterBytes = mesh.waterVertices.size() * sizeof(Vertex);
+    const std::size_t totalBytes = opaqueBytes + waterBytes;
+    if (totalBytes == 0) {
+        erase(coordinate);
+        return true;
     }
-    if (buffer.vao != 0) {
-        gl::DeleteVertexArrays(1, &buffer.vao);
-    }
-    buffer = {};
-}
+    const VkDeviceSize sliceEnd = (static_cast<VkDeviceSize>(currentFrame_) + 1) * stagingSliceBytes;
+    if (stagingWriteOffset_ + totalBytes > sliceEnd) return false;
+    const auto allocation = meshArena_.allocate(totalBytes, alignof(Vertex));
+    if (!allocation) return false;
 
-void Renderer::uploadBuffer(GpuBuffer& destination, const std::vector<Vertex>& vertices) {
-    if (vertices.empty()) {
-        return;
-    }
-    destination.vertexCount = static_cast<GLsizei>(vertices.size());
-    destination.bytes = vertices.size() * sizeof(Vertex);
-    gl::GenVertexArrays(1, &destination.vao);
-    gl::GenBuffers(1, &destination.vbo);
-    gl::BindVertexArray(destination.vao);
-    gl::BindBuffer(GL_ARRAY_BUFFER, destination.vbo);
-    gl::BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(destination.bytes), vertices.data(), GL_STATIC_DRAW);
-    gl::EnableVertexAttribArray(0);
-    gl::VertexAttribIPointer(0, 2, GL_UNSIGNED_BYTE, sizeof(Vertex), nullptr);
-    gl::EnableVertexAttribArray(1);
-    gl::VertexAttribIPointer(1, 1, GL_UNSIGNED_SHORT, sizeof(Vertex), reinterpret_cast<const void*>(2));
-    gl::EnableVertexAttribArray(2);
-    gl::VertexAttribIPointer(2, 1, GL_UNSIGNED_BYTE, sizeof(Vertex), reinterpret_cast<const void*>(4));
-    gl::EnableVertexAttribArray(3);
-    gl::VertexAttribIPointer(3, 3, GL_BYTE, sizeof(Vertex), reinterpret_cast<const void*>(5));
-    gl::BindVertexArray(0);
-}
-
-void Renderer::upload(ChunkCoord coordinate, const ChunkMesh& mesh) {
+    auto* destination = static_cast<std::byte*>(stagingBuffer_.mapped) + stagingWriteOffset_;
+    if (opaqueBytes != 0) std::memcpy(destination, mesh.opaqueVertices.data(), opaqueBytes);
+    if (waterBytes != 0) std::memcpy(destination + opaqueBytes, mesh.waterVertices.data(), waterBytes);
     erase(coordinate);
-    if (mesh.vertexCount() == 0) {
-        return;
-    }
-    GpuMesh gpuMesh{};
-    uploadBuffer(gpuMesh.opaque, mesh.opaqueVertices);
-    uploadBuffer(gpuMesh.water, mesh.waterVertices);
-    gpuMeshBytes_ += gpuMesh.bytes();
+    const GpuMesh gpuMesh{
+        .allocation = *allocation,
+        .opaqueOffset = static_cast<VkDeviceSize>(allocation->offset),
+        .waterOffset = static_cast<VkDeviceSize>(allocation->offset + opaqueBytes),
+        .opaqueVertexCount = static_cast<std::uint32_t>(mesh.opaqueVertices.size()),
+        .waterVertexCount = static_cast<std::uint32_t>(mesh.waterVertices.size()),
+    };
+    pendingCopies_.push_back({stagingWriteOffset_, static_cast<VkDeviceSize>(allocation->offset), totalBytes});
+    stagingWriteOffset_ += totalBytes;
+    gpuMeshBytes_ += totalBytes;
     meshes_.emplace(coordinate, gpuMesh);
+    return true;
 }
 
 void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBuildBudget) {
+    prepareCurrentFrame();
     for (auto iterator = meshes_.begin(); iterator != meshes_.end();) {
         if (!world.chunks().contains(iterator->first)) {
             const ChunkCoord coordinate = iterator->first;
@@ -430,12 +935,9 @@ void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBu
             ++iterator;
         }
     }
-
     meshBuildOrder_.clear();
     for (const auto& [coordinate, chunk] : world.chunks()) {
-        if (chunk->meshDirty) {
-            meshBuildOrder_.push_back(coordinate);
-        }
+        if (chunk->meshDirty) meshBuildOrder_.push_back(coordinate);
     }
     std::sort(meshBuildOrder_.begin(), meshBuildOrder_.end(), [cameraPosition](ChunkCoord a, ChunkCoord b) {
         const float ax = static_cast<float>(a.x * chunkSizeX + chunkSizeX / 2) - cameraPosition.x;
@@ -445,43 +947,55 @@ void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBu
         return ax * ax + az * az < bx * bx + bz * bz;
     });
 
-    int built = 0;
+    int built{};
     for (const ChunkCoord coordinate : meshBuildOrder_) {
-        if (built >= meshBuildBudget) {
-            break;
-        }
+        if (built >= meshBuildBudget) break;
         Chunk* chunk = world.findChunk(coordinate);
-        if (chunk == nullptr || !chunk->meshDirty) {
-            continue;
-        }
+        if (chunk == nullptr || !chunk->meshDirty) continue;
         mesher_.buildInto(*chunk, world, scratchMesh_);
         const auto old = meshes_.find(coordinate);
         const std::size_t oldBytes = old == meshes_.end() ? 0 : old->second.bytes();
-        if (gpuMeshBytes_ - oldBytes + scratchMesh_.bytes() > gpuMeshBudgetBytes) {
-            continue;
-        }
+        if (gpuMeshBytes_ - oldBytes + scratchMesh_.bytes() > gpuMeshBudgetBytes) continue;
+        const VkDeviceSize sliceEnd = (static_cast<VkDeviceSize>(currentFrame_) + 1) * stagingSliceBytes;
+        if (stagingWriteOffset_ + scratchMesh_.bytes() > sliceEnd) break;
         if (scratchMesh_.capacityExceeded) {
             std::cerr << "warning: mesh vertex cap reached for chunk " << coordinate.x << ',' << coordinate.z << '\n';
         }
-        upload(coordinate, scratchMesh_);
+        if (!stageMesh(coordinate, scratchMesh_)) continue;
         chunk->meshDirty = false;
         ++built;
     }
 }
 
-void Renderer::renderWeather(const Camera& camera, const Mat4& viewProjection,
-                             const WeatherRenderState& weather, float currentTime) {
-    if (weather.rainIntensity <= 0.001F && weather.snowIntensity <= 0.001F) {
-        return;
+VkDeviceSize Renderer::appendEffectData(const void* data, std::size_t bytes, std::size_t alignment) {
+    effectWriteOffset_ = alignUp(static_cast<std::size_t>(effectWriteOffset_), alignment);
+    const VkDeviceSize sliceEnd = (static_cast<VkDeviceSize>(currentFrame_) + 1) * effectsSliceBytes;
+    if (effectWriteOffset_ + bytes > sliceEnd) {
+        throw std::runtime_error("fixed Vulkan effects buffer capacity exceeded");
     }
-    gl::UseProgram(weatherProgram_);
-    gl::UniformMatrix4fv(weatherViewProjectionLocation_, 1, GL_FALSE, viewProjection.data());
-    gl::BindVertexArray(weatherVao_);
-    gl::BindBuffer(GL_ARRAY_BUFFER, weatherVbo_);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_CULL_FACE);
+    const VkDeviceSize offset = effectWriteOffset_;
+    std::memcpy(static_cast<std::byte*>(effectsBuffer_.mapped) + offset, data, bytes);
+    effectWriteOffset_ += bytes;
+    return offset;
+}
+
+void Renderer::recordWeather(VkCommandBuffer commandBuffer, const Camera& camera,
+                             const Mat4& viewProjection, const WeatherRenderState& weather,
+                             float currentTime) {
+    auto draw = [&](VkPipeline pipeline, float pointSize, float kind) {
+        if (weatherVertices_.empty()) return;
+        const VkDeviceSize offset = appendEffectData(weatherVertices_.data(),
+                                                     weatherVertices_.size() * sizeof(WeatherVertex),
+                                                     alignof(WeatherVertex));
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindVertexBuffers(commandBuffer, 0, 1, &effectsBuffer_.handle, &offset);
+        const WeatherPush push{viewProjection, {pointSize, kind, 0.0F, 0.0F}};
+        vkCmdPushConstants(commandBuffer, weatherPipelineLayout_,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(push), &push);
+        vkCmdDraw(commandBuffer, static_cast<std::uint32_t>(weatherVertices_.size()), 1, 0, 0);
+        ++visibilityStats_.drawCalls;
+    };
 
     if (weather.rainIntensity > 0.001F) {
         const float rainCapacity = static_cast<float>(WeatherSystem::rainParticleCapacity);
@@ -506,15 +1020,8 @@ void Renderer::renderWeather(const Camera& camera, const Mat4& viewProjection,
             weatherVertices_.push_back({x, y, z, alpha});
             weatherVertices_.push_back({x - slant, y - length, z - slant * 0.22F, alpha});
         }
-        gl::BufferSubData(GL_ARRAY_BUFFER, 0,
-                          static_cast<GLsizeiptr>(weatherVertices_.size() * sizeof(WeatherVertex)),
-                          weatherVertices_.data());
-        gl::Uniform1f(weatherPointSizeLocation_, 1.0F);
-        gl::Uniform1i(weatherKindLocation_, 0);
-        glLineWidth(weather.stormIntensity > 0.5F ? 1.4F : 1.0F);
-        glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(weatherVertices_.size()));
+        draw(rainPipeline_, 1.0F, 0.0F);
     }
-
     if (weather.snowIntensity > 0.001F) {
         const std::size_t flakeCount = static_cast<std::size_t>(WeatherSystem::snowParticleCapacity *
                                                                 weather.snowIntensity);
@@ -531,53 +1038,38 @@ void Renderer::renderWeather(const Camera& camera, const Mat4& viewProjection,
             const float alpha = (0.42F + particleUnit(particle, 0x3307U) * 0.50F) * weather.snowIntensity;
             weatherVertices_.push_back({x, y, z, alpha});
         }
-        gl::BufferSubData(GL_ARRAY_BUFFER, 0,
-                          static_cast<GLsizeiptr>(weatherVertices_.size() * sizeof(WeatherVertex)),
-                          weatherVertices_.data());
-        gl::Uniform1f(weatherPointSizeLocation_, 3.5F);
-        gl::Uniform1i(weatherKindLocation_, 1);
-        glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(weatherVertices_.size()));
+        draw(snowPipeline_, 3.5F, 1.0F);
     }
-
-    glEnable(GL_CULL_FACE);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    gl::BindVertexArray(0);
 }
 
-void Renderer::renderOverlay(const CommandConsole& console, int width, int height, double currentTime) {
+void Renderer::recordOverlay(VkCommandBuffer commandBuffer, const CommandConsole& console,
+                             int width, int height, double currentTime) {
     const std::string_view feedback = console.feedback(currentTime);
-    if (!console.active() && feedback.empty()) {
-        return;
-    }
-    gl::UseProgram(uiProgram_);
-    gl::Uniform2f(uiScreenSizeLocation_, static_cast<float>(width), static_cast<float>(height));
-    gl::BindVertexArray(uiVao_);
-    gl::BindBuffer(GL_ARRAY_BUFFER, uiVbo_);
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-    auto uploadAndDraw = [&](GLenum primitive, float pointSize, float red, float green, float blue, float alpha) {
+    if (!console.active() && feedback.empty()) return;
+    auto uploadAndDraw = [&](VkPipeline pipeline, float pointSize,
+                             float red, float green, float blue, float alpha) {
         if (uiVertices_.empty()) return;
-        gl::BufferSubData(GL_ARRAY_BUFFER, 0,
-                          static_cast<GLsizeiptr>(uiVertices_.size() * sizeof(UiVertex)), uiVertices_.data());
-        gl::Uniform1f(uiPointSizeLocation_, pointSize);
-        gl::Uniform4f(uiColorLocation_, red, green, blue, alpha);
-        glDrawArrays(primitive, 0, static_cast<GLsizei>(uiVertices_.size()));
+        const VkDeviceSize offset = appendEffectData(uiVertices_.data(), uiVertices_.size() * sizeof(UiVertex),
+                                                     alignof(UiVertex));
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindVertexBuffers(commandBuffer, 0, 1, &effectsBuffer_.handle, &offset);
+        const UiPush push{{static_cast<float>(width), static_cast<float>(height), pointSize, 0.0F},
+                          {red, green, blue, alpha}};
+        vkCmdPushConstants(commandBuffer, uiPipelineLayout_,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(push), &push);
+        vkCmdDraw(commandBuffer, static_cast<std::uint32_t>(uiVertices_.size()), 1, 0, 0);
+        ++visibilityStats_.drawCalls;
     };
     auto background = [&](float left, float bottom, float right, float top) {
         uiVertices_ = {{left, bottom}, {right, bottom}, {right, top},
                        {left, bottom}, {right, top}, {left, top}};
-        uploadAndDraw(GL_TRIANGLES, 1.0F, 0.015F, 0.02F, 0.025F, 0.72F);
+        uploadAndDraw(uiTrianglePipeline_, 1.0F, 0.015F, 0.02F, 0.025F, 0.72F);
     };
     auto appendText = [&](std::string_view text, float startX, float startY, float scale) {
-        const std::size_t visibleCharacters = std::max(1, static_cast<int>((width - 24) / (6.0F * scale)));
-        if (text.size() > visibleCharacters) {
-            text.remove_prefix(text.size() - visibleCharacters);
-        }
+        const std::size_t visibleCharacters = static_cast<std::size_t>(
+            std::max(1, static_cast<int>((width - 24) / (6.0F * scale))));
+        if (text.size() > visibleCharacters) text.remove_prefix(text.size() - visibleCharacters);
         float cursorX = startX;
         for (const char character : text) {
             const Glyph glyph = glyphRows(character);
@@ -604,7 +1096,7 @@ void Renderer::renderOverlay(const CommandConsole& console, int width, int heigh
                 uiVertices_.push_back({caretX + 1.0F, 17.0F + static_cast<float>(row) * 3.0F});
             }
         }
-        uploadAndDraw(GL_POINTS, 3.4F, 0.94F, 0.96F, 1.0F, 1.0F);
+        uploadAndDraw(uiPointPipeline_, 3.4F, 0.94F, 0.96F, 1.0F, 1.0F);
     }
     if (!feedback.empty()) {
         const float feedbackY = console.active() ? 64.0F : 18.0F;
@@ -613,43 +1105,87 @@ void Renderer::renderOverlay(const CommandConsole& console, int width, int heigh
         background(8.0F, feedbackY - 8.0F, 8.0F + textWidth, feedbackY + 23.0F);
         uiVertices_.clear();
         appendText(feedback, 15.0F, feedbackY, 2.5F);
-        uploadAndDraw(GL_POINTS, 2.9F, 0.82F, 0.91F, 1.0F, 1.0F);
+        uploadAndDraw(uiPointPipeline_, 2.9F, 0.82F, 0.91F, 1.0F, 1.0F);
     }
-
-    glDisable(GL_BLEND);
-    glEnable(GL_CULL_FACE);
-    glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
-    gl::BindVertexArray(0);
 }
 
 void Renderer::render(const World& world, const Camera& camera, const WeatherRenderState& weather,
                       const CommandConsole& console, int framebufferWidth, int framebufferHeight) {
-    if (framebufferWidth <= 0 || framebufferHeight <= 0) {
-        return;
+    if (framebufferWidth <= 0 || framebufferHeight <= 0) return;
+    prepareCurrentFrame();
+    if (swapchainExtent_.width != static_cast<std::uint32_t>(framebufferWidth) ||
+        swapchainExtent_.height != static_cast<std::uint32_t>(framebufferHeight)) {
+        recreateSwapchain(framebufferWidth, framebufferHeight);
     }
-    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    FrameResources& frame = frames_[currentFrame_];
+    std::uint32_t imageIndex{};
+    VkResult acquire = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, frame.imageAvailable,
+                                              VK_NULL_HANDLE, &imageIndex);
+    if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
+        recreateSwapchain(framebufferWidth, framebufferHeight);
+        acquire = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, frame.imageAvailable,
+                                        VK_NULL_HANDLE, &imageIndex);
+    }
+    if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) require(acquire, "acquiring swapchain image");
+    if (imageFences_[imageIndex] != VK_NULL_HANDLE) {
+        require(vkWaitForFences(device_, 1, &imageFences_[imageIndex], VK_TRUE, UINT64_MAX),
+                "waiting for swapchain image fence");
+    }
+    imageFences_[imageIndex] = frame.inFlight;
+    require(vkResetFences(device_, 1, &frame.inFlight), "resetting frame fence");
+    require(vkResetCommandBuffer(frame.commandBuffer, 0), "resetting command buffer");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    require(vkBeginCommandBuffer(frame.commandBuffer, &begin), "beginning command buffer");
+    for (const PendingCopy copy : pendingCopies_) {
+        const VkBufferCopy region{copy.sourceOffset, copy.destinationOffset, copy.size};
+        vkCmdCopyBuffer(frame.commandBuffer, stagingBuffer_.handle, meshBuffer_.handle, 1, &region);
+    }
+    if (!pendingCopies_.empty()) {
+        VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = meshBuffer_.handle;
+        barrier.offset = 0;
+        barrier.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(frame.commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+    }
+
     const float atmosphere = std::clamp(weather.darkness + weather.fogIntensity * 0.28F, 0.0F, 1.0F);
     const Vec3 clearSky{0.49F, 0.68F, 0.84F};
     const Vec3 stormSky{0.17F, 0.22F, 0.29F};
     Vec3 sky = clearSky * (1.0F - atmosphere) + stormSky * atmosphere;
     sky += Vec3{1.0F, 1.0F, 1.0F} * (weather.lightning * 0.42F);
-    glClearColor(sky.x, sky.y, sky.z, 1.0F);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    gl::UseProgram(program_);
-    const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight);
+    std::array<VkClearValue, 2> clears{};
+    clears[0].color = {{sky.x, sky.y, sky.z, 1.0F}};
+    clears[1].depthStencil = {1.0F, 0};
+    VkRenderPassBeginInfo renderPass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    renderPass.renderPass = renderPass_;
+    renderPass.framebuffer = framebuffers_[imageIndex];
+    renderPass.renderArea.extent = swapchainExtent_;
+    renderPass.clearValueCount = static_cast<std::uint32_t>(clears.size());
+    renderPass.pClearValues = clears.data();
+    vkCmdBeginRenderPass(frame.commandBuffer, &renderPass, VK_SUBPASS_CONTENTS_INLINE);
+    const VkViewport viewport{0.0F, static_cast<float>(swapchainExtent_.height),
+                              static_cast<float>(swapchainExtent_.width),
+                              -static_cast<float>(swapchainExtent_.height), 0.0F, 1.0F};
+    const VkRect2D scissor{{0, 0}, swapchainExtent_};
+    vkCmdSetViewport(frame.commandBuffer, 0, 1, &viewport);
+    vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
+
+    const float aspect = static_cast<float>(swapchainExtent_.width) / static_cast<float>(swapchainExtent_.height);
     const Mat4 viewProjection = camera.projectionMatrix(aspect) * camera.viewMatrix();
-    gl::UniformMatrix4fv(viewProjectionLocation_, 1, GL_FALSE, viewProjection.data());
-    gl::Uniform3f(cameraPositionLocation_, camera.position().x, camera.position().y, camera.position().z);
-    const float currentTime = static_cast<float>(glfwGetTime());
-    gl::Uniform1f(timeLocation_, currentTime);
-    gl::Uniform1f(fogIntensityLocation_, weather.fogIntensity);
-    gl::Uniform1f(darknessLocation_, weather.darkness);
-    gl::Uniform1f(lightningLocation_, weather.lightning);
-    gl::Uniform1f(windIntensityLocation_, weather.windIntensity);
     const float maximumViewDistance = static_cast<float>((world.loadRadius() + 1) * chunkSizeX);
-    gl::Uniform1f(renderFogStartLocation_, maximumViewDistance * 0.76F);
-    gl::Uniform1f(renderFogEndLocation_, maximumViewDistance);
+    const float currentTime = static_cast<float>(glfwGetTime());
+    TerrainPush terrainPush{
+        viewProjection,
+        {0.0F, 0.0F, maximumViewDistance * 0.76F, maximumViewDistance},
+        {camera.position().x, camera.position().y, camera.position().z, currentTime},
+        {weather.fogIntensity, weather.darkness, weather.lightning, weather.windIntensity},
+    };
 
     visibilityStats_ = {};
     visibilityStats_.residentChunks = meshes_.size();
@@ -663,34 +1199,29 @@ void Renderer::render(const World& world, const Camera& camera, const WeatherRen
                                     {minimumX + chunkSizeX, static_cast<float>(chunkSizeY),
                                      minimumZ + chunkSizeZ}};
         const CullResult result = culler.classify(bounds);
-        if (result == CullResult::visible) {
-            visibleDrawOrder_.push_back(coordinate);
-        } else if (result == CullResult::distance) {
-            ++visibilityStats_.distanceCulledChunks;
-        } else {
-            ++visibilityStats_.frustumCulledChunks;
-        }
+        if (result == CullResult::visible) visibleDrawOrder_.push_back(coordinate);
+        else if (result == CullResult::distance) ++visibilityStats_.distanceCulledChunks;
+        else ++visibilityStats_.frustumCulledChunks;
     }
     visibilityStats_.visibleChunks = visibleDrawOrder_.size();
 
+    vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, opaquePipeline_);
     for (const ChunkCoord coordinate : visibleDrawOrder_) {
         const GpuMesh& mesh = meshes_.at(coordinate);
-        if (mesh.opaque.vertexCount == 0) {
-            continue;
-        }
-        gl::Uniform2f(chunkOriginLocation_, static_cast<float>(coordinate.x * chunkSizeX),
-                      static_cast<float>(coordinate.z * chunkSizeZ));
-        gl::BindVertexArray(mesh.opaque.vao);
-        glDrawArrays(GL_TRIANGLES, 0, mesh.opaque.vertexCount);
+        if (mesh.opaqueVertexCount == 0) continue;
+        terrainPush.originAndFog[0] = static_cast<float>(coordinate.x * chunkSizeX);
+        terrainPush.originAndFog[1] = static_cast<float>(coordinate.z * chunkSizeZ);
+        vkCmdPushConstants(frame.commandBuffer, terrainPipelineLayout_,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(terrainPush), &terrainPush);
+        vkCmdBindVertexBuffers(frame.commandBuffer, 0, 1, &meshBuffer_.handle, &mesh.opaqueOffset);
+        vkCmdDraw(frame.commandBuffer, mesh.opaqueVertexCount, 1, 0, 0);
         ++visibilityStats_.drawCalls;
     }
 
     waterDrawOrder_.clear();
     for (const ChunkCoord coordinate : visibleDrawOrder_) {
-        const GpuMesh& mesh = meshes_.at(coordinate);
-        if (mesh.water.vertexCount > 0) {
-            waterDrawOrder_.push_back(coordinate);
-        }
+        if (meshes_.at(coordinate).waterVertexCount > 0) waterDrawOrder_.push_back(coordinate);
     }
     const Vec3 cameraPosition = camera.position();
     std::sort(waterDrawOrder_.begin(), waterDrawOrder_.end(), [cameraPosition](ChunkCoord a, ChunkCoord b) {
@@ -700,24 +1231,47 @@ void Renderer::render(const World& world, const Camera& camera, const WeatherRen
         const float bz = static_cast<float>(b.z * chunkSizeZ + chunkSizeZ / 2) - cameraPosition.z;
         return ax * ax + az * az > bx * bx + bz * bz;
     });
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_CULL_FACE);
+    vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);
     for (const ChunkCoord coordinate : waterDrawOrder_) {
         const GpuMesh& mesh = meshes_.at(coordinate);
-        gl::Uniform2f(chunkOriginLocation_, static_cast<float>(coordinate.x * chunkSizeX),
-                      static_cast<float>(coordinate.z * chunkSizeZ));
-        gl::BindVertexArray(mesh.water.vao);
-        glDrawArrays(GL_TRIANGLES, 0, mesh.water.vertexCount);
+        terrainPush.originAndFog[0] = static_cast<float>(coordinate.x * chunkSizeX);
+        terrainPush.originAndFog[1] = static_cast<float>(coordinate.z * chunkSizeZ);
+        vkCmdPushConstants(frame.commandBuffer, terrainPipelineLayout_,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(terrainPush), &terrainPush);
+        vkCmdBindVertexBuffers(frame.commandBuffer, 0, 1, &meshBuffer_.handle, &mesh.waterOffset);
+        vkCmdDraw(frame.commandBuffer, mesh.waterVertexCount, 1, 0, 0);
         ++visibilityStats_.drawCalls;
     }
-    glEnable(GL_CULL_FACE);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-    gl::BindVertexArray(0);
-    renderWeather(camera, viewProjection, weather, currentTime);
-    renderOverlay(console, framebufferWidth, framebufferHeight, currentTime);
+    recordWeather(frame.commandBuffer, camera, viewProjection, weather, currentTime);
+    recordOverlay(frame.commandBuffer, console, framebufferWidth, framebufferHeight, currentTime);
+    vkCmdEndRenderPass(frame.commandBuffer);
+    require(vkEndCommandBuffer(frame.commandBuffer), "ending command buffer");
+
+    constexpr VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.waitSemaphoreCount = 1;
+    submit.pWaitSemaphores = &frame.imageAvailable;
+    submit.pWaitDstStageMask = &waitStage;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &frame.commandBuffer;
+    submit.signalSemaphoreCount = 1;
+    submit.pSignalSemaphores = &renderFinishedSemaphores_[imageIndex];
+    require(vkQueueSubmit(graphicsQueue_, 1, &submit, frame.inFlight), "submitting Vulkan frame");
+    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    present.waitSemaphoreCount = 1;
+    present.pWaitSemaphores = &renderFinishedSemaphores_[imageIndex];
+    present.swapchainCount = 1;
+    present.pSwapchains = &swapchain_;
+    present.pImageIndices = &imageIndex;
+    const VkResult presented = vkQueuePresentKHR(presentQueue_, &present);
+    framePrepared_ = false;
+    currentFrame_ = (currentFrame_ + 1) % framesInFlight;
+    if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR || acquire == VK_SUBOPTIMAL_KHR) {
+        recreateSwapchain(framebufferWidth, framebufferHeight);
+    } else if (presented != VK_SUCCESS) {
+        require(presented, "presenting Vulkan frame");
+    }
 }
 
 } // namespace eager

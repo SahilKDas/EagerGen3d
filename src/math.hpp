@@ -74,9 +74,11 @@ inline Mat4 perspective(float verticalFovRadians, float aspect, float nearPlane,
     Mat4 result{};
     result.values[0] = scale / aspect;
     result.values[5] = scale;
-    result.values[10] = (farPlane + nearPlane) / (nearPlane - farPlane);
+    // Vulkan's normalized device depth is [0, 1]. A negative-height viewport preserves
+    // the existing bottom-left world/UI convention without changing camera handedness.
+    result.values[10] = farPlane / (nearPlane - farPlane);
     result.values[11] = -1.0F;
-    result.values[14] = (2.0F * farPlane * nearPlane) / (nearPlane - farPlane);
+    result.values[14] = (farPlane * nearPlane) / (nearPlane - farPlane);
     return result;
 }
 
@@ -104,4 +106,3 @@ inline Mat4 lookAt(const Vec3& eye, const Vec3& target, const Vec3& worldUp) {
 inline float radians(float degrees) { return degrees * (pi / 180.0F); }
 
 } // namespace eager
-

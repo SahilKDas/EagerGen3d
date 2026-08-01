@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
         }
 
         eager::Window window(1280, 720, "EagerGen3D - Procedural Voxel Caves", captureMouse);
-        eager::Renderer renderer;
+        eager::Renderer renderer(window.handle());
         eager::World world(seed, renderDistance);
         eager::WeatherSystem weather(seed, glfwGetTime());
         const float spawnY = static_cast<float>(std::min(world.surfaceHeightAt(0, 0) + 28,
@@ -100,7 +100,6 @@ int main(int argc, char** argv) {
             renderer.updateMeshes(world, camera.position(), 4);
             renderer.render(world, camera, weather.renderState(), window.console(),
                             input.framebufferWidth, input.framebufferHeight);
-            window.swapBuffers();
         }
     } catch (const std::exception& exception) {
         std::cerr << "EagerGen3D fatal error: " << exception.what() << '\n';

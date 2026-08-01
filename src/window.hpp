@@ -3,7 +3,7 @@
 #include "camera.hpp"
 #include "command_console.hpp"
 
-#define GLFW_INCLUDE_NONE
+#define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
 #include <string_view>
@@ -28,7 +28,6 @@ public:
     Window& operator=(const Window&) = delete;
 
     [[nodiscard]] InputFrame pollInput();
-    void swapBuffers() const;
     [[nodiscard]] GLFWwindow* handle() const { return handle_; }
     [[nodiscard]] CommandConsole& console() { return console_; }
     [[nodiscard]] const CommandConsole& console() const { return console_; }
