@@ -5,7 +5,9 @@
 #include "weather.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -43,6 +45,9 @@ int main(int argc, char** argv) {
 
         using Clock = std::chrono::steady_clock;
         auto previousTime = Clock::now();
+        auto titleSampleTime = previousTime;
+        std::uint32_t titleFrameCount{};
+        std::uint32_t streamingPhase{};
         while (true) {
             const eager::InputFrame input = window.pollInput();
             if (input.closeRequested) {
@@ -95,11 +100,28 @@ int main(int argc, char** argv) {
                 console.clearSubmission();
             }
 
-            // Fixed per-frame budgets avoid long stalls while crossing chunk boundaries.
-            world.update(camera.position(), 2);
-            renderer.updateMeshes(world, camera.position(), 4);
+            // Alternate the two CPU-heavy streaming stages so neither frame performs both.
+            // Near-first queues still fill useful terrain before distant chunks.
+            const bool generationFrame = (streamingPhase++ & 1U) == 0U;
+            world.update(camera.position(), generationFrame ? 1 : 0);
+            renderer.updateMeshes(world, camera.position(), generationFrame ? 0 : 1);
             renderer.render(world, camera, weather.renderState(), window.console(),
                             input.framebufferWidth, input.framebufferHeight);
+            ++titleFrameCount;
+            const float titleSeconds = std::chrono::duration<float>(now - titleSampleTime).count();
+            if (titleSeconds >= 1.0F) {
+                const auto& visibility = renderer.visibilityStats();
+                std::array<char, 192> title{};
+                std::snprintf(title.data(), title.size(),
+                              "EagerGen3D Vulkan | %.0f FPS | chunks %zu/%zu | visible %zu | mesh %.1f MiB | swap %llu",
+                              static_cast<double>(titleFrameCount) / titleSeconds,
+                              renderer.meshCount(), world.chunks().size(), visibility.visibleChunks,
+                              static_cast<double>(renderer.gpuMeshBytes()) / (1024.0 * 1024.0),
+                              static_cast<unsigned long long>(renderer.swapchainRecreationCount()));
+                window.setTitle(title.data());
+                titleFrameCount = 0;
+                titleSampleTime = now;
+            }
         }
     } catch (const std::exception& exception) {
         std::cerr << "EagerGen3D fatal error: " << exception.what() << '\n';

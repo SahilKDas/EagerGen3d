@@ -76,6 +76,12 @@ InputFrame Window::pollInput() {
     return input;
 }
 
+void Window::setTitle(const char* title) const {
+    if (handle_ != nullptr && title != nullptr) {
+        glfwSetWindowTitle(handle_, title);
+    }
+}
+
 void Window::setConsoleActive(bool active) {
     if (active) {
         console_.open();

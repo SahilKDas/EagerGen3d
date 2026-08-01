@@ -28,6 +28,7 @@ public:
     Window& operator=(const Window&) = delete;
 
     [[nodiscard]] InputFrame pollInput();
+    void setTitle(const char* title) const;
     [[nodiscard]] GLFWwindow* handle() const { return handle_; }
     [[nodiscard]] CommandConsole& console() { return console_; }
     [[nodiscard]] const CommandConsole& console() const { return console_; }

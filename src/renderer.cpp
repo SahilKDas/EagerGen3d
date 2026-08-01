@@ -868,6 +868,7 @@ void Renderer::releaseRetiredAllocations(FrameResources& frame) {
 }
 
 void Renderer::recreateSwapchain(int framebufferWidth, int framebufferHeight) {
+    ++swapchainRecreationCount_;
     require(vkDeviceWaitIdle(device_), "waiting for swapchain recreation");
     for (FrameResources& frame : frames_) releaseRetiredAllocations(frame);
     destroySwapchainResources();
@@ -935,6 +936,7 @@ void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBu
             ++iterator;
         }
     }
+    if (meshBuildBudget <= 0) return;
     meshBuildOrder_.clear();
     for (const auto& [coordinate, chunk] : world.chunks()) {
         if (chunk->meshDirty) meshBuildOrder_.push_back(coordinate);

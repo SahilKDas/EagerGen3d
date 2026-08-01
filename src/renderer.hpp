@@ -52,6 +52,7 @@ public:
     [[nodiscard]] std::size_t gpuMeshBytes() const { return gpuMeshBytes_; }
     [[nodiscard]] std::size_t meshCount() const { return meshes_.size(); }
     [[nodiscard]] const VisibilityStats& visibilityStats() const { return visibilityStats_; }
+    [[nodiscard]] std::uint64_t swapchainRecreationCount() const { return swapchainRecreationCount_; }
 
 private:
     struct WeatherVertex {
@@ -212,6 +213,7 @@ private:
     std::vector<WeatherVertex> weatherVertices_;
     std::vector<UiVertex> uiVertices_;
     VisibilityStats visibilityStats_;
+    std::uint64_t swapchainRecreationCount_{};
 };
 
 static_assert(sizeof(Renderer::VisibilityStats) <= 64);
