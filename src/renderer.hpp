@@ -30,6 +30,7 @@ public:
     static constexpr std::size_t maximumUiVertices = 12'000;
     static constexpr std::size_t effectsCpuGpuBudgetBytes = 768ULL * 1024ULL;
     static constexpr std::uint32_t framesInFlight = 2;
+    static constexpr int fullSurfaceRadius = 4;
 
     struct VisibilityStats {
         std::size_t residentChunks{};
@@ -86,6 +87,7 @@ private:
         VkDeviceSize waterOffset{};
         std::uint32_t opaqueVertexCount{};
         std::uint32_t waterVertexCount{};
+        MeshDetail detail{MeshDetail::fullSurface};
 
         [[nodiscard]] std::size_t bytes() const { return allocation.size; }
     };
@@ -149,7 +151,7 @@ private:
 
     void prepareCurrentFrame();
     void releaseRetiredAllocations(FrameResources& frame);
-    [[nodiscard]] bool stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh);
+    [[nodiscard]] bool stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh, MeshDetail detail);
     void erase(ChunkCoord coordinate);
     [[nodiscard]] VkDeviceSize appendEffectData(const void* data, std::size_t bytes,
                                                 std::size_t alignment);

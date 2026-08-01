@@ -292,6 +292,12 @@ int main() {
     const ChunkMesh repeatedSolidMesh = Mesher{}.build(*solidChunk, meshWorld);
     assert(repeatedSolidMesh.opaqueVertices == solidMesh.opaqueVertices);
 
+    const ChunkMesh distantMesh = Mesher{}.build(*solidChunk, meshWorld, MeshDetail::distantHeightfield);
+    assert(!distantMesh.capacityExceeded);
+    assert(distantMesh.opaqueVertices.size() == static_cast<std::size_t>(chunkSizeX * chunkSizeZ * 6));
+    assert(distantMesh.waterVertices.empty());
+    assert(distantMesh.opaqueVertices.front().x % 16 == 8);
+
     for (int y = 0; y < chunkSizeY; ++y) {
         for (int z = 0; z < chunkSizeZ; ++z) {
             for (int x = 0; x < chunkSizeX; ++x) {

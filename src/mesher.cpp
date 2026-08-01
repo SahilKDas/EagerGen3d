@@ -99,15 +99,57 @@ SurfacePoint interpolate(const SurfaceSample& inside, const SurfaceSample& outsi
     };
 }
 
+bool appendTriangle(ChunkMesh& mesh, std::vector<Vertex>& vertices,
+                    SurfacePoint first, SurfacePoint second, SurfacePoint third, Block material) {
+    if (mesh.vertexCount() + 3 > Mesher::maximumVerticesPerChunk) {
+        mesh.capacityExceeded = true;
+        return false;
+    }
+    Vec3 faceNormal = normalize(cross(second.position - first.position, third.position - first.position));
+    Vec3 desiredNormal = normalize(first.normal + second.normal + third.normal);
+    if (length(desiredNormal) <= 0.000001F) desiredNormal = faceNormal;
+    if (dot(faceNormal, desiredNormal) < 0.0F) {
+        std::swap(second, third);
+        faceNormal = faceNormal * -1.0F;
+    }
+    if (length(first.normal) <= 0.000001F) first.normal = faceNormal;
+    if (length(second.normal) <= 0.000001F) second.normal = faceNormal;
+    if (length(third.normal) <= 0.000001F) third.normal = faceNormal;
+    vertices.push_back(makeVertex(first, material));
+    vertices.push_back(makeVertex(second, material));
+    vertices.push_back(makeVertex(third, material));
+    return true;
+}
+
+bool appendWaterSurface(const Chunk& chunk, ChunkMesh& mesh) {
+    const Vec3 upward{0.0F, 1.0F, 0.0F};
+    for (int y = 0; y < chunkSizeY; ++y) {
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                if (chunk.get(x, y, z) != Block::water ||
+                    (y < chunkSizeY - 1 && chunk.get(x, y + 1, z) == Block::water)) continue;
+                const float surfaceY = static_cast<float>(y + 1);
+                const SurfacePoint p00{{static_cast<float>(x), surfaceY, static_cast<float>(z)}, upward};
+                const SurfacePoint p10{{static_cast<float>(x + 1), surfaceY, static_cast<float>(z)}, upward};
+                const SurfacePoint p11{{static_cast<float>(x + 1), surfaceY, static_cast<float>(z + 1)}, upward};
+                const SurfacePoint p01{{static_cast<float>(x), surfaceY, static_cast<float>(z + 1)}, upward};
+                if (!appendTriangle(mesh, mesh.waterVertices, p00, p11, p10, Block::water) ||
+                    !appendTriangle(mesh, mesh.waterVertices, p00, p01, p11, Block::water)) return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
-ChunkMesh Mesher::build(const Chunk& chunk, const World& world) const {
+ChunkMesh Mesher::build(const Chunk& chunk, const World& world, MeshDetail detail) const {
     ChunkMesh mesh;
-    buildInto(chunk, world, mesh);
+    buildInto(chunk, world, mesh, detail);
     return mesh;
 }
 
-void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) const {
+void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, MeshDetail detail) const {
     mesh.opaqueVertices.clear();
     mesh.waterVertices.clear();
     mesh.capacityExceeded = false;
@@ -117,6 +159,40 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) 
     const ChunkCoord coordinate = chunk.coordinate();
     const int originX = coordinate.x * chunkSizeX;
     const int originZ = coordinate.z * chunkSizeZ;
+    if (detail == MeshDetail::distantHeightfield) {
+        auto heightPoint = [&](int x, int z) {
+            const int worldX = originX + x;
+            const int worldZ = originZ + z;
+            const int height = world.surfaceHeightAt(worldX, worldZ);
+            const float left = static_cast<float>(world.surfaceHeightAt(worldX - 1, worldZ));
+            const float right = static_cast<float>(world.surfaceHeightAt(worldX + 1, worldZ));
+            const float back = static_cast<float>(world.surfaceHeightAt(worldX, worldZ - 1));
+            const float front = static_cast<float>(world.surfaceHeightAt(worldX, worldZ + 1));
+            Block material = world.blockAt(worldX, height, worldZ);
+            if (!solid(material)) material = Block::stone;
+            return std::pair{
+                SurfacePoint{{static_cast<float>(x) + 0.5F, static_cast<float>(height + 1),
+                              static_cast<float>(z) + 0.5F},
+                             normalize({left - right, 2.0F, back - front})},
+                material,
+            };
+        };
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                const auto [p00, m00] = heightPoint(x, z);
+                const auto [p10, m10] = heightPoint(x + 1, z);
+                const auto [p11, m11] = heightPoint(x + 1, z + 1);
+                const auto [p01, m01] = heightPoint(x, z + 1);
+                (void)m10;
+                (void)m01;
+                if (!appendTriangle(mesh, mesh.opaqueVertices, p00, p11, p10, m11) ||
+                    !appendTriangle(mesh, mesh.opaqueVertices, p00, p01, p11, m00)) return;
+            }
+        }
+        appendWaterSurface(chunk, mesh);
+        return;
+    }
+
     std::array<Block, fieldSampleCount> field{};
     auto fieldIndex = [](int x, int y, int z) {
         return static_cast<std::size_t>(
@@ -143,27 +219,6 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) 
              static_cast<float>(z) + 0.5F},
             normalize(outward), density(x, y, z), sampleBlock(x, y, z),
         };
-    };
-
-    auto emitTriangle = [&](SurfacePoint first, SurfacePoint second, SurfacePoint third, Block material) {
-        if (mesh.vertexCount() + 3 > maximumVerticesPerChunk) {
-            mesh.capacityExceeded = true;
-            return false;
-        }
-        Vec3 faceNormal = normalize(cross(second.position - first.position, third.position - first.position));
-        Vec3 desiredNormal = normalize(first.normal + second.normal + third.normal);
-        if (length(desiredNormal) <= 0.000001F) desiredNormal = faceNormal;
-        if (dot(faceNormal, desiredNormal) < 0.0F) {
-            std::swap(second, third);
-            faceNormal = faceNormal * -1.0F;
-        }
-        if (length(first.normal) <= 0.000001F) first.normal = faceNormal;
-        if (length(second.normal) <= 0.000001F) second.normal = faceNormal;
-        if (length(third.normal) <= 0.000001F) third.normal = faceNormal;
-        mesh.opaqueVertices.push_back(makeVertex(first, material));
-        mesh.opaqueVertices.push_back(makeVertex(second, material));
-        mesh.opaqueVertices.push_back(makeVertex(third, material));
-        return true;
     };
 
     std::array<SurfaceSample, 8> samples{};
@@ -196,54 +251,29 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) 
                     }
                     if (insideCount == 0 || insideCount == 4) continue;
                     if (insideCount == 1) {
-                        if (!emitTriangle(interpolate(samples[inside[0]], samples[outside[0]]),
-                                          interpolate(samples[inside[0]], samples[outside[1]]),
-                                          interpolate(samples[inside[0]], samples[outside[2]]), material)) return;
+                        if (!appendTriangle(mesh, mesh.opaqueVertices,
+                                            interpolate(samples[inside[0]], samples[outside[0]]),
+                                            interpolate(samples[inside[0]], samples[outside[1]]),
+                                            interpolate(samples[inside[0]], samples[outside[2]]), material)) return;
                     } else if (insideCount == 3) {
-                        if (!emitTriangle(interpolate(samples[inside[0]], samples[outside[0]]),
-                                          interpolate(samples[inside[1]], samples[outside[0]]),
-                                          interpolate(samples[inside[2]], samples[outside[0]]), material)) return;
+                        if (!appendTriangle(mesh, mesh.opaqueVertices,
+                                            interpolate(samples[inside[0]], samples[outside[0]]),
+                                            interpolate(samples[inside[1]], samples[outside[0]]),
+                                            interpolate(samples[inside[2]], samples[outside[0]]), material)) return;
                     } else {
                         const SurfacePoint a = interpolate(samples[inside[0]], samples[outside[0]]);
                         const SurfacePoint b = interpolate(samples[inside[0]], samples[outside[1]]);
                         const SurfacePoint c = interpolate(samples[inside[1]], samples[outside[0]]);
                         const SurfacePoint d = interpolate(samples[inside[1]], samples[outside[1]]);
-                        if (!emitTriangle(a, b, d, material) || !emitTriangle(a, d, c, material)) return;
+                        if (!appendTriangle(mesh, mesh.opaqueVertices, a, b, d, material) ||
+                            !appendTriangle(mesh, mesh.opaqueVertices, a, d, c, material)) return;
                     }
                 }
             }
         }
     }
 
-    const SurfacePoint upward{{}, {0.0F, 1.0F, 0.0F}};
-    auto emitWater = [&](float x, float y, float z) {
-        if (mesh.vertexCount() + 6 > maximumVerticesPerChunk) {
-            mesh.capacityExceeded = true;
-            return false;
-        }
-        const SurfacePoint p00{{x, y, z}, upward.normal};
-        const SurfacePoint p10{{x + 1.0F, y, z}, upward.normal};
-        const SurfacePoint p11{{x + 1.0F, y, z + 1.0F}, upward.normal};
-        const SurfacePoint p01{{x, y, z + 1.0F}, upward.normal};
-        mesh.waterVertices.push_back(makeVertex(p00, Block::water));
-        mesh.waterVertices.push_back(makeVertex(p11, Block::water));
-        mesh.waterVertices.push_back(makeVertex(p10, Block::water));
-        mesh.waterVertices.push_back(makeVertex(p00, Block::water));
-        mesh.waterVertices.push_back(makeVertex(p01, Block::water));
-        mesh.waterVertices.push_back(makeVertex(p11, Block::water));
-        return true;
-    };
-    for (int y = 0; y < chunkSizeY; ++y) {
-        for (int z = 0; z < chunkSizeZ; ++z) {
-            for (int x = 0; x < chunkSizeX; ++x) {
-                if (chunk.get(x, y, z) == Block::water &&
-                    (y == chunkSizeY - 1 || chunk.get(x, y + 1, z) != Block::water) &&
-                    !emitWater(static_cast<float>(x), static_cast<float>(y + 1), static_cast<float>(z))) {
-                    return;
-                }
-            }
-        }
-    }
+    appendWaterSurface(chunk, mesh);
 }
 
 } // namespace eager

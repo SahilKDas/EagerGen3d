@@ -897,7 +897,7 @@ void Renderer::erase(ChunkCoord coordinate) {
     meshes_.erase(iterator);
 }
 
-bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh) {
+bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh, MeshDetail detail) {
     const std::size_t opaqueBytes = mesh.opaqueVertices.size() * sizeof(Vertex);
     const std::size_t waterBytes = mesh.waterVertices.size() * sizeof(Vertex);
     const std::size_t waterRelativeOffset = alignUp(opaqueBytes, 4);
@@ -921,6 +921,7 @@ bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh) {
         .waterOffset = static_cast<VkDeviceSize>(allocation->offset + waterRelativeOffset),
         .opaqueVertexCount = static_cast<std::uint32_t>(mesh.opaqueVertices.size()),
         .waterVertexCount = static_cast<std::uint32_t>(mesh.waterVertices.size()),
+        .detail = detail,
     };
     pendingCopies_.push_back({stagingWriteOffset_, static_cast<VkDeviceSize>(allocation->offset), totalBytes});
     stagingWriteOffset_ += totalBytes;
@@ -931,6 +932,15 @@ bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh) {
 
 void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBuildBudget) {
     prepareCurrentFrame();
+    const ChunkCoord cameraChunk{
+        floorDivide(static_cast<int>(std::floor(cameraPosition.x)), chunkSizeX),
+        floorDivide(static_cast<int>(std::floor(cameraPosition.z)), chunkSizeZ),
+    };
+    auto desiredDetail = [cameraChunk](ChunkCoord coordinate) {
+        const int distance = std::max(std::abs(coordinate.x - cameraChunk.x),
+                                      std::abs(coordinate.z - cameraChunk.z));
+        return distance <= fullSurfaceRadius ? MeshDetail::fullSurface : MeshDetail::distantHeightfield;
+    };
     for (auto iterator = meshes_.begin(); iterator != meshes_.end();) {
         if (!world.chunks().contains(iterator->first)) {
             const ChunkCoord coordinate = iterator->first;
@@ -938,6 +948,12 @@ void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBu
             erase(coordinate);
         } else {
             ++iterator;
+        }
+    }
+    for (auto& [coordinate, chunk] : world.chunks()) {
+        const auto mesh = meshes_.find(coordinate);
+        if (mesh != meshes_.end() && mesh->second.detail != desiredDetail(coordinate)) {
+            chunk->meshDirty = true;
         }
     }
     if (meshBuildBudget <= 0) return;
@@ -958,7 +974,8 @@ void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBu
         if (built >= meshBuildBudget) break;
         Chunk* chunk = world.findChunk(coordinate);
         if (chunk == nullptr || !chunk->meshDirty) continue;
-        mesher_.buildInto(*chunk, world, scratchMesh_);
+        const MeshDetail detail = desiredDetail(coordinate);
+        mesher_.buildInto(*chunk, world, scratchMesh_, detail);
         const auto old = meshes_.find(coordinate);
         const std::size_t oldBytes = old == meshes_.end() ? 0 : old->second.bytes();
         if (gpuMeshBytes_ - oldBytes + scratchMesh_.bytes() > gpuMeshBudgetBytes) continue;
@@ -967,7 +984,7 @@ void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBu
         if (scratchMesh_.capacityExceeded) {
             std::cerr << "warning: mesh vertex cap reached for chunk " << coordinate.x << ',' << coordinate.z << '\n';
         }
-        if (!stageMesh(coordinate, scratchMesh_)) continue;
+        if (!stageMesh(coordinate, scratchMesh_, detail)) continue;
         chunk->meshDirty = false;
         ++built;
     }
@@ -1202,8 +1219,8 @@ void Renderer::render(const World& world, const Camera& camera, const WeatherRen
         const float minimumX = static_cast<float>(coordinate.x * chunkSizeX);
         const float minimumZ = static_cast<float>(coordinate.z * chunkSizeZ);
         const AxisAlignedBox bounds{{minimumX, 0.0F, minimumZ},
-                                    {minimumX + chunkSizeX, static_cast<float>(chunkSizeY),
-                                     minimumZ + chunkSizeZ}};
+                                    {minimumX + chunkSizeX + 1.0F, static_cast<float>(chunkSizeY),
+                                     minimumZ + chunkSizeZ + 1.0F}};
         const CullResult result = culler.classify(bounds);
         if (result == CullResult::visible) visibleDrawOrder_.push_back(coordinate);
         else if (result == CullResult::distance) ++visibilityStats_.distanceCulledChunks;

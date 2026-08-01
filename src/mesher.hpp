@@ -36,13 +36,20 @@ struct ChunkMesh {
     [[nodiscard]] std::size_t triangleCount() const { return vertexCount() / 3; }
 };
 
+enum class MeshDetail : std::uint8_t {
+    fullSurface,
+    distantHeightfield,
+};
+
 class Mesher {
 public:
     // 300k fixed-point vertices cap transient CPU memory at ~2.86 MiB per build.
     static constexpr std::size_t maximumVerticesPerChunk = 300'000;
 
-    [[nodiscard]] ChunkMesh build(const Chunk& chunk, const World& world) const;
-    void buildInto(const Chunk& chunk, const World& world, ChunkMesh& output) const;
+    [[nodiscard]] ChunkMesh build(const Chunk& chunk, const World& world,
+                                  MeshDetail detail = MeshDetail::fullSurface) const;
+    void buildInto(const Chunk& chunk, const World& world, ChunkMesh& output,
+                   MeshDetail detail = MeshDetail::fullSurface) const;
 };
 
 } // namespace eager
