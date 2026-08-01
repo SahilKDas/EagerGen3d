@@ -90,7 +90,8 @@ int main(int argc, char** argv) {
             // Fixed per-frame budgets avoid long stalls while crossing chunk boundaries.
             world.update(camera.position(), 1);
             renderer.updateMeshes(world, 2);
-            renderer.render(world, camera, input.framebufferWidth, input.framebufferHeight);
+            renderer.render(world, camera, weather.renderState(), window.console(),
+                            input.framebufferWidth, input.framebufferHeight);
             window.swapBuffers();
         }
     } catch (const std::exception& exception) {

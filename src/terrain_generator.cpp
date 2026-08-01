@@ -133,13 +133,16 @@ void TerrainGenerator::populate(Chunk& chunk) const {
                                         std::abs(height - heightGrid[heightIndex(x + 1, z)]),
                                         std::abs(height - heightGrid[heightIndex(x, z - 1)]),
                                         std::abs(height - heightGrid[heightIndex(x, z + 1)])});
-            const Block top = surfaceMaterial(biomeAt(worldX, worldZ), height, slope);
+            const Biome biome = biomeAt(worldX, worldZ);
+            const Block top = surfaceMaterial(biome, height, slope);
             for (int y = 0; y <= height; ++y) {
                 Block block = Block::stone;
                 if (y == height) {
                     block = top;
                 } else if (y >= height - 3) {
-                    block = top == Block::sand ? Block::sand : Block::dirt;
+                    block = top == Block::sand ? Block::sand
+                          : biome == Biome::alpine ? Block::stone
+                                                  : Block::dirt;
                 }
 
                 // A broad low-frequency field creates connected chambers; a second field

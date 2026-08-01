@@ -10,8 +10,10 @@ PFNGLDELETEVERTEXARRAYSPROC DeleteVertexArrays{};
 PFNGLGENBUFFERSPROC GenBuffers{};
 PFNGLBINDBUFFERPROC BindBuffer{};
 PFNGLBUFFERDATAPROC BufferData{};
+PFNGLBUFFERSUBDATAPROC BufferSubData{};
 PFNGLDELETEBUFFERSPROC DeleteBuffers{};
 PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray{};
+PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer{};
 PFNGLVERTEXATTRIBIPOINTERPROC VertexAttribIPointer{};
 PFNGLCREATESHADERPROC CreateShader{};
 PFNGLSHADERSOURCEPROC ShaderSource{};
@@ -31,6 +33,8 @@ PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv{};
 PFNGLUNIFORM2FPROC Uniform2f{};
 PFNGLUNIFORM3FPROC Uniform3f{};
 PFNGLUNIFORM1FPROC Uniform1f{};
+PFNGLUNIFORM1IPROC Uniform1i{};
+PFNGLUNIFORM4FPROC Uniform4f{};
 
 namespace {
 template <typename Function>
@@ -50,8 +54,10 @@ void load() {
     EAGER_LOAD(GenBuffers);
     EAGER_LOAD(BindBuffer);
     EAGER_LOAD(BufferData);
+    EAGER_LOAD(BufferSubData);
     EAGER_LOAD(DeleteBuffers);
     EAGER_LOAD(EnableVertexAttribArray);
+    EAGER_LOAD(VertexAttribPointer);
     EAGER_LOAD(VertexAttribIPointer);
     EAGER_LOAD(CreateShader);
     EAGER_LOAD(ShaderSource);
@@ -71,6 +77,8 @@ void load() {
     EAGER_LOAD(Uniform2f);
     EAGER_LOAD(Uniform3f);
     EAGER_LOAD(Uniform1f);
+    EAGER_LOAD(Uniform1i);
+    EAGER_LOAD(Uniform4f);
 #undef EAGER_LOAD
 }
 

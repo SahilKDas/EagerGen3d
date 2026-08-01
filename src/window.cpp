@@ -65,7 +65,7 @@ InputFrame Window::pollInput() {
         previousMouseY_ = mouseY;
         firstMouseSample_ = false;
     }
-    if (!console_.active()) {
+    if (!console_.active() && captureMouseEnabled_) {
         input.mouseDeltaX = static_cast<float>(mouseX - previousMouseX_);
         input.mouseDeltaY = static_cast<float>(previousMouseY_ - mouseY);
     }
