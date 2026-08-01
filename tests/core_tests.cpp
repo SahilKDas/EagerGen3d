@@ -231,6 +231,9 @@ int main() {
     assert(maximumDistanceWorld.maximumChunkCount() == 2'401);
     assert(maximumDistanceWorld.maximumChunkCount() * voxelsPerChunk < 151ULL * 1024ULL * 1024ULL);
 
+    World defaultDistanceWorld(1U);
+    assert(defaultDistanceWorld.maximumChunkCount() == 1'681);
+
     World meshWorld(7U, 1);
     meshWorld.update({0.0F, 60.0F, 0.0F}, 1);
     Chunk* solidChunk = meshWorld.findChunk({0, 0});

@@ -16,7 +16,7 @@ class World {
 public:
     using ChunkMap = std::unordered_map<ChunkCoord, std::unique_ptr<Chunk>, ChunkCoordHash>;
 
-    explicit World(std::uint32_t seed = 0xE43A9B17U, int loadRadius = 4);
+    explicit World(std::uint32_t seed = 0xE43A9B17U, int loadRadius = 20);
 
     // Generates at most generationBudget chunks, bounding main-loop latency.
     void update(const Vec3& cameraPosition, int generationBudget = 1);
