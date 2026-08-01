@@ -30,7 +30,7 @@ public:
     static constexpr std::size_t maximumUiVertices = 12'000;
     static constexpr std::size_t effectsCpuGpuBudgetBytes = 768ULL * 1024ULL;
     static constexpr std::uint32_t framesInFlight = 2;
-    static constexpr int fullSurfaceRadius = 4;
+    static constexpr int fullSurfaceRadius = 6;
 
     struct VisibilityStats {
         std::size_t residentChunks{};
