@@ -147,7 +147,7 @@ int main() {
     assert(positiveModulo(-1, 16) == 15);
     static_assert(chunkSizeY == 256);
     static_assert(voxelsPerChunk == 65'536);
-    static_assert(sizeof(Vertex) == 8);
+    static_assert(sizeof(Vertex) == 10);
 
     TerrainGenerator generator(42U);
     Chunk chunk({-1, 2});
@@ -272,12 +272,12 @@ int main() {
     }
     const ChunkMesh solidMesh = Mesher{}.build(*solidChunk, meshWorld);
     assert(!solidMesh.capacityExceeded);
-    assert(solidMesh.quadCount() == 6);
+    assert(solidMesh.triangleCount() == 12);
     assert(solidMesh.opaqueVertices.size() == 36);
     assert(solidMesh.waterVertices.empty());
     bool foundMaximumHeightVertex = false;
     for (const Vertex& vertex : solidMesh.opaqueVertices) {
-        foundMaximumHeightVertex = foundMaximumHeightVertex || vertex.y == chunkSizeY;
+        foundMaximumHeightVertex = foundMaximumHeightVertex || vertex.y == chunkSizeY * 16;
     }
     assert(foundMaximumHeightVertex);
 

@@ -12,9 +12,9 @@ class World;
 
 #pragma pack(push, 1)
 struct Vertex {
-    std::uint8_t x{};
-    std::uint8_t z{};
+    std::uint16_t x{};
     std::uint16_t y{};
+    std::uint16_t z{};
     std::uint8_t material{};
     std::int8_t normalX{};
     std::int8_t normalY{};
@@ -22,7 +22,7 @@ struct Vertex {
 };
 #pragma pack(pop)
 
-static_assert(sizeof(Vertex) == 8, "compact voxel vertices must remain 8 bytes");
+static_assert(sizeof(Vertex) == 10, "fixed-point surface vertices must remain 10 bytes");
 
 struct ChunkMesh {
     std::vector<Vertex> opaqueVertices;
@@ -31,12 +31,12 @@ struct ChunkMesh {
 
     [[nodiscard]] std::size_t vertexCount() const { return opaqueVertices.size() + waterVertices.size(); }
     [[nodiscard]] std::size_t bytes() const { return vertexCount() * sizeof(Vertex); }
-    [[nodiscard]] std::size_t quadCount() const { return vertexCount() / 6; }
+    [[nodiscard]] std::size_t triangleCount() const { return vertexCount() / 3; }
 };
 
 class Mesher {
 public:
-    // 300k compact vertices cap transient CPU memory at ~2.29 MiB per build.
+    // 300k fixed-point vertices cap transient CPU memory at ~2.86 MiB per build.
     static constexpr std::size_t maximumVerticesPerChunk = 300'000;
 
     [[nodiscard]] ChunkMesh build(const Chunk& chunk, const World& world) const;

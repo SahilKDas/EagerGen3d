@@ -1,7 +1,7 @@
 #version 450
 
-layout(location = 0) in uvec2 inHorizontalPosition;
-layout(location = 1) in uint inHeight;
+layout(location = 0) in uvec2 inPositionXY;
+layout(location = 1) in uint inPositionZ;
 layout(location = 2) in uint inMaterial;
 layout(location = 3) in ivec3 inNormal;
 
@@ -20,11 +20,12 @@ layout(location = 4) out vec3 worldPosition;
 layout(location = 5) flat out uint material;
 
 void main() {
-    worldPosition = vec3(float(inHorizontalPosition.x) + pushData.originAndFog.x,
-                         float(inHeight),
-                         float(inHorizontalPosition.y) + pushData.originAndFog.y);
+    const float fixedPointScale = 1.0 / 16.0;
+    worldPosition = vec3(float(inPositionXY.x) * fixedPointScale + pushData.originAndFog.x,
+                         float(inPositionXY.y) * fixedPointScale,
+                         float(inPositionZ) * fixedPointScale + pushData.originAndFog.y);
     material = inMaterial;
-    normal = vec3(inNormal);
+    normal = vec3(inNormal) * (1.0 / 127.0);
     if (material == 4u && worldPosition.y > 52.5) {
         float windIntensity = pushData.weather.w;
         float time = pushData.cameraAndTime.w;

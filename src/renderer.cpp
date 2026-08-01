@@ -227,7 +227,7 @@ Glyph glyphRows(char character) {
 
 } // namespace
 
-static_assert(sizeof(Vertex) == 8);
+static_assert(sizeof(Vertex) == 10);
 
 Renderer::Renderer(GLFWwindow* window) : window_(window) {
     static_assert(sizeof(TerrainPush) == 112);
@@ -373,7 +373,10 @@ void Renderer::pickPhysicalDevice() {
         if (support.formats.empty() || support.presentModes.empty()) continue;
         VkFormatProperties normalFormat{};
         vkGetPhysicalDeviceFormatProperties(candidate, VK_FORMAT_R8G8B8_SINT, &normalFormat);
-        if ((normalFormat.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) == 0) continue;
+        VkFormatProperties positionFormat{};
+        vkGetPhysicalDeviceFormatProperties(candidate, VK_FORMAT_R16G16_UINT, &positionFormat);
+        if ((normalFormat.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) == 0 ||
+            (positionFormat.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) == 0) continue;
         const int score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 10'000 :
                           properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 5'000 : 1'000;
         if (score > bestScore) {
@@ -691,10 +694,10 @@ VkPipeline Renderer::createPipeline(VkShaderModule vertexShader, VkShaderModule 
     std::uint32_t attributeCount{};
     if (terrainVertexInput) {
         binding = {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        attributes[0] = {0, 0, VK_FORMAT_R8G8_UINT, 0};
-        attributes[1] = {1, 0, VK_FORMAT_R16_UINT, 2};
-        attributes[2] = {2, 0, VK_FORMAT_R8_UINT, 4};
-        attributes[3] = {3, 0, VK_FORMAT_R8G8B8_SINT, 5};
+        attributes[0] = {0, 0, VK_FORMAT_R16G16_UINT, 0};
+        attributes[1] = {1, 0, VK_FORMAT_R16_UINT, 4};
+        attributes[2] = {2, 0, VK_FORMAT_R8_UINT, 6};
+        attributes[3] = {3, 0, VK_FORMAT_R8G8B8_SINT, 7};
         attributeCount = 4;
     } else if (weatherVertexInput) {
         binding = {0, sizeof(WeatherVertex), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -897,24 +900,25 @@ void Renderer::erase(ChunkCoord coordinate) {
 bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh) {
     const std::size_t opaqueBytes = mesh.opaqueVertices.size() * sizeof(Vertex);
     const std::size_t waterBytes = mesh.waterVertices.size() * sizeof(Vertex);
-    const std::size_t totalBytes = opaqueBytes + waterBytes;
+    const std::size_t waterRelativeOffset = alignUp(opaqueBytes, 4);
+    const std::size_t totalBytes = waterRelativeOffset + waterBytes;
     if (totalBytes == 0) {
         erase(coordinate);
         return true;
     }
     const VkDeviceSize sliceEnd = (static_cast<VkDeviceSize>(currentFrame_) + 1) * stagingSliceBytes;
     if (stagingWriteOffset_ + totalBytes > sliceEnd) return false;
-    const auto allocation = meshArena_.allocate(totalBytes, alignof(Vertex));
+    const auto allocation = meshArena_.allocate(totalBytes, 4);
     if (!allocation) return false;
 
     auto* destination = static_cast<std::byte*>(stagingBuffer_.mapped) + stagingWriteOffset_;
     if (opaqueBytes != 0) std::memcpy(destination, mesh.opaqueVertices.data(), opaqueBytes);
-    if (waterBytes != 0) std::memcpy(destination + opaqueBytes, mesh.waterVertices.data(), waterBytes);
+    if (waterBytes != 0) std::memcpy(destination + waterRelativeOffset, mesh.waterVertices.data(), waterBytes);
     erase(coordinate);
     const GpuMesh gpuMesh{
         .allocation = *allocation,
         .opaqueOffset = static_cast<VkDeviceSize>(allocation->offset),
-        .waterOffset = static_cast<VkDeviceSize>(allocation->offset + opaqueBytes),
+        .waterOffset = static_cast<VkDeviceSize>(allocation->offset + waterRelativeOffset),
         .opaqueVertexCount = static_cast<std::uint32_t>(mesh.opaqueVertices.size()),
         .waterVertexCount = static_cast<std::uint32_t>(mesh.waterVertices.size()),
     };
