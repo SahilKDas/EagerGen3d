@@ -160,6 +160,10 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
     const int originX = coordinate.x * chunkSizeX;
     const int originZ = coordinate.z * chunkSizeZ;
     if (detail == MeshDetail::distantHeightfield) {
+        static_assert(chunkSizeX % distantCellSize == 0 && chunkSizeZ % distantCellSize == 0);
+        constexpr int pointCountX = chunkSizeX / distantCellSize + 1;
+        constexpr int pointCountZ = chunkSizeZ / distantCellSize + 1;
+        std::array<std::pair<SurfacePoint, Block>, pointCountX * pointCountZ> points{};
         auto heightPoint = [&](int x, int z) {
             const int worldX = originX + x;
             const int worldZ = originZ + z;
@@ -177,12 +181,23 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
                 material,
             };
         };
+        for (int pointZ = 0; pointZ < pointCountZ; ++pointZ) {
+            for (int pointX = 0; pointX < pointCountX; ++pointX) {
+                points[static_cast<std::size_t>(pointX + pointCountX * pointZ)] =
+                    heightPoint(pointX * distantCellSize, pointZ * distantCellSize);
+            }
+        }
+        auto point = [&](int pointX, int pointZ) -> const auto& {
+            return points[static_cast<std::size_t>(pointX + pointCountX * pointZ)];
+        };
         for (int z = 0; z < chunkSizeZ; z += distantCellSize) {
             for (int x = 0; x < chunkSizeX; x += distantCellSize) {
-                const auto [p00, m00] = heightPoint(x, z);
-                const auto [p10, m10] = heightPoint(x + distantCellSize, z);
-                const auto [p11, m11] = heightPoint(x + distantCellSize, z + distantCellSize);
-                const auto [p01, m01] = heightPoint(x, z + distantCellSize);
+                const int pointX = x / distantCellSize;
+                const int pointZ = z / distantCellSize;
+                const auto& [p00, m00] = point(pointX, pointZ);
+                const auto& [p10, m10] = point(pointX + 1, pointZ);
+                const auto& [p11, m11] = point(pointX + 1, pointZ + 1);
+                const auto& [p01, m01] = point(pointX, pointZ + 1);
                 (void)m10;
                 (void)m01;
                 if (!appendTriangle(mesh, mesh.opaqueVertices, p00, p11, p10, m11) ||
