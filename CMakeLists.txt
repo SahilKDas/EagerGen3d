@@ -10,6 +10,33 @@ option(EAGERGEN3D_BUILD_TESTS "Build lightweight unit tests" ON)
 
 find_package(glfw3 3.3 REQUIRED)
 find_package(OpenGL REQUIRED)
+find_package(Vulkan REQUIRED)
+find_program(EAGERGEN3D_GLSLC NAMES glslc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+
+set(EAGERGEN3D_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set(EAGERGEN3D_SHADERS
+    shaders/terrain.vert
+    shaders/terrain.frag
+    shaders/weather.vert
+    shaders/weather.frag
+    shaders/ui.vert
+    shaders/ui.frag
+)
+set(EAGERGEN3D_SPIRV)
+foreach(SHADER IN LISTS EAGERGEN3D_SHADERS)
+    get_filename_component(SHADER_NAME "${SHADER}" NAME)
+    set(SPIRV "${EAGERGEN3D_SHADER_OUTPUT_DIR}/${SHADER_NAME}.spv")
+    add_custom_command(
+        OUTPUT "${SPIRV}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${EAGERGEN3D_SHADER_OUTPUT_DIR}"
+        COMMAND "${EAGERGEN3D_GLSLC}" --target-env=vulkan1.3 -O
+                "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER}" -o "${SPIRV}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER}"
+        VERBATIM
+    )
+    list(APPEND EAGERGEN3D_SPIRV "${SPIRV}")
+endforeach()
+add_custom_target(eager_shaders ALL DEPENDS ${EAGERGEN3D_SPIRV})
 
 add_library(eager_core
     src/camera.cpp
@@ -25,13 +52,15 @@ add_library(eager_core
     src/renderer.cpp
 )
 target_include_directories(eager_core PUBLIC src)
+target_compile_definitions(eager_core PRIVATE EAGERGEN3D_SHADER_DIR="${EAGERGEN3D_SHADER_OUTPUT_DIR}")
 target_compile_options(eager_core PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>
     $<$<CXX_COMPILER_ID:MSVC>:/W4;/permissive->
 )
 
 add_executable(eagergen3d src/main.cpp)
-target_link_libraries(eager_core PUBLIC glfw OpenGL::GL)
+add_dependencies(eagergen3d eager_shaders)
+target_link_libraries(eager_core PUBLIC glfw OpenGL::GL Vulkan::Vulkan)
 target_link_libraries(eagergen3d PRIVATE eager_core)
 
 if(EAGERGEN3D_BUILD_TESTS)
