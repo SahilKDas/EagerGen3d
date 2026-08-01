@@ -7,16 +7,33 @@
 
 namespace eager {
 
+enum class Biome : std::uint8_t {
+    plains,
+    forest,
+    desert,
+    tundra,
+};
+
 class TerrainGenerator {
 public:
-    explicit TerrainGenerator(std::uint32_t seed = 0xE43A9B17U) : noise_(seed) {}
+    static constexpr int seaLevel = 52;
+
+    explicit TerrainGenerator(std::uint32_t seed = 0xE43A9B17U) : noise_(seed), seed_(seed) {}
 
     void populate(Chunk& chunk) const;
     [[nodiscard]] int surfaceHeight(int worldX, int worldZ) const;
+    [[nodiscard]] Biome biomeAt(int worldX, int worldZ) const;
 
 private:
+    [[nodiscard]] std::uint32_t hash2D(int worldX, int worldZ, std::uint32_t salt) const;
+    [[nodiscard]] Block surfaceMaterial(Biome biome, int height) const;
+    void placeVegetation(Chunk& chunk) const;
+    void placeStructures(Chunk& chunk) const;
+    void setWorldBlock(Chunk& chunk, int worldX, int y, int worldZ, Block block,
+                       bool replaceOnlyAir = false) const;
+
     SimplexNoise noise_;
+    std::uint32_t seed_;
 };
 
 } // namespace eager
-

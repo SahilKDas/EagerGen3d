@@ -17,6 +17,13 @@ enum class Block : std::uint8_t {
     grass = 1,
     dirt = 2,
     stone = 3,
+    water = 4,
+    sand = 5,
+    snow = 6,
+    wood = 7,
+    leaves = 8,
+    brick = 9,
+    cactus = 10,
 };
 
 struct ChunkCoord {
@@ -75,4 +82,3 @@ inline constexpr int positiveModulo(int value, int divisor) {
 }
 
 } // namespace eager
-

@@ -53,8 +53,8 @@ int main() {
             const int worldX = -chunkSizeX + x;
             const int worldZ = 2 * chunkSizeZ + z;
             const int height = generator.surfaceHeight(worldX, worldZ);
-            assert(chunk.get(x, height, z) == Block::grass);
-            assert(chunk.get(x, height + 1, z) == Block::air);
+            assert(chunk.get(x, height, z) != Block::air);
+            assert(chunk.get(x, height, z) != Block::water);
             for (int y = 1; y < height - 4; ++y) {
                 solidCount += chunk.get(x, y, z) != Block::air;
                 airBelowSurface += chunk.get(x, y, z) == Block::air;
@@ -64,6 +64,34 @@ int main() {
     assert(solidCount > 0);
     // This deterministic region must contain a carved cave, guarding the carving path.
     assert(airBelowSurface > 0);
+
+    bool foundBiome[4]{};
+    for (int z = -1200; z <= 1200; z += 80) {
+        for (int x = -1200; x <= 1200; x += 80) {
+            foundBiome[static_cast<int>(generator.biomeAt(x, z))] = true;
+        }
+    }
+    assert(foundBiome[static_cast<int>(Biome::plains)]);
+    assert(foundBiome[static_cast<int>(Biome::forest)]);
+    assert(foundBiome[static_cast<int>(Biome::desert)]);
+    assert(foundBiome[static_cast<int>(Biome::tundra)]);
+
+    World featureWorld(42U, 4);
+    featureWorld.update({0.0F, 70.0F, 0.0F}, 100);
+    std::size_t waterBlocks = 0;
+    std::size_t foliageBlocks = 0;
+    std::size_t structureBlocks = 0;
+    for (const auto& [coordinate, generatedChunk] : featureWorld.chunks()) {
+        (void)coordinate;
+        for (const Block block : generatedChunk->voxels()) {
+            waterBlocks += block == Block::water;
+            foliageBlocks += block == Block::wood || block == Block::leaves;
+            structureBlocks += block == Block::brick;
+        }
+    }
+    assert(waterBlocks > 0);
+    assert(foliageBlocks > 0);
+    assert(structureBlocks > 0);
 
     World world(42U, 2);
     world.update({0.0F, 70.0F, 0.0F}, 100);
