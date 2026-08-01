@@ -2,9 +2,11 @@
 #include "renderer.hpp"
 #include "window.hpp"
 #include "world.hpp"
+#include "weather.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -26,6 +28,7 @@ int main(int argc, char** argv) {
         eager::Window window(1280, 720, "EagerGen3D - Procedural Voxel Caves", captureMouse);
         eager::Renderer renderer;
         eager::World world(seed, 4);
+        eager::WeatherSystem weather(seed, glfwGetTime());
         const float spawnY = static_cast<float>(std::min(world.surfaceHeightAt(0, 0) + 28,
                                                         eager::chunkSizeY - 8));
         eager::Camera camera({0.0F, spawnY, 0.0F});
@@ -45,6 +48,44 @@ int main(int argc, char** argv) {
 
             camera.rotate(input.mouseDeltaX, input.mouseDeltaY);
             camera.move(input.movement, deltaSeconds);
+
+            const double applicationTime = glfwGetTime();
+            const eager::Biome cameraBiome = world.biomeAt(static_cast<int>(std::floor(camera.position().x)),
+                                                           static_cast<int>(std::floor(camera.position().z)));
+            weather.update(applicationTime, deltaSeconds, cameraBiome);
+            eager::CommandConsole& console = window.console();
+            if (console.hasSubmission()) {
+                const eager::ParsedCommand command = eager::parseCommand(console.submission());
+                if (!command.valid()) {
+                    console.setFeedback(command.error, applicationTime + 5.0);
+                } else if (command.kind == eager::CommandKind::help) {
+                    console.setFeedback("Commands: /weather <clear|rain|snow|storm|fog|auto>, /help",
+                                        applicationTime + 5.0);
+                } else if (command.weather == eager::WeatherCommand::query) {
+                    std::string message = "Weather: ";
+                    message += eager::weatherName(weather.targetWeather());
+                    message += weather.mode() == eager::WeatherMode::automatic ? " (auto)" : " (manual)";
+                    console.setFeedback(message, applicationTime + 5.0);
+                } else if (command.weather == eager::WeatherCommand::automatic) {
+                    weather.setAutomatic(applicationTime, cameraBiome);
+                    console.setFeedback("Automatic weather enabled.", applicationTime + 5.0);
+                } else {
+                    eager::WeatherType requested = eager::WeatherType::clear;
+                    switch (command.weather) {
+                    case eager::WeatherCommand::rain: requested = eager::WeatherType::rain; break;
+                    case eager::WeatherCommand::snow: requested = eager::WeatherType::snow; break;
+                    case eager::WeatherCommand::storm: requested = eager::WeatherType::storm; break;
+                    case eager::WeatherCommand::fog: requested = eager::WeatherType::fog; break;
+                    default: break;
+                    }
+                    weather.setManual(requested, applicationTime);
+                    std::string message = "Weather set to ";
+                    message += eager::weatherName(requested);
+                    message += '.';
+                    console.setFeedback(message, applicationTime + 5.0);
+                }
+                console.clearSubmission();
+            }
 
             // Fixed per-frame budgets avoid long stalls while crossing chunk boundaries.
             world.update(camera.position(), 1);

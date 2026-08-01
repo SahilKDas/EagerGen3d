@@ -6,6 +6,7 @@
 #include "terrain_generator.hpp"
 #include "voxel.hpp"
 #include "world.hpp"
+#include "weather.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -52,6 +53,41 @@ int main() {
     assert(parseCommand(" /WEATHER AUTO ").weather == WeatherCommand::automatic);
     assert(parseCommand("/help").kind == CommandKind::help);
     assert(!parseCommand("/weather hail").valid());
+
+    WeatherSystem weatherA(123U, 0.0);
+    WeatherSystem weatherB(123U, 0.0);
+    assert(weatherA.mode() == WeatherMode::automatic);
+    assert(weatherA.targetWeather() == WeatherType::clear);
+    weatherA.setManual(WeatherType::rain, 1.0);
+    weatherA.update(3.5, 2.5F, Biome::plains);
+    assert(weatherA.mode() == WeatherMode::manual);
+    assert(nearlyEqual(weatherA.renderState().rainIntensity, 0.74F));
+    weatherA.setAutomatic(4.0, Biome::tundra);
+    weatherB.setAutomatic(4.0, Biome::tundra);
+    assert(weatherA.mode() == WeatherMode::automatic);
+    assert(weatherA.targetWeather() == weatherB.targetWeather());
+    for (int cycle = 1; cycle <= 12; ++cycle) {
+        const double time = 4.0 + static_cast<double>(cycle * 301);
+        weatherA.update(time, 1.0F, Biome::forest);
+        weatherB.update(time, 1.0F, Biome::forest);
+        assert(weatherA.targetWeather() == weatherB.targetWeather());
+    }
+    const WeatherRenderState automaticState = weatherA.renderState();
+    assert(automaticState.rainIntensity >= 0.0F && automaticState.rainIntensity <= 1.0F);
+    assert(automaticState.snowIntensity >= 0.0F && automaticState.snowIntensity <= 1.0F);
+    assert(automaticState.fogIntensity >= 0.0F && automaticState.fogIntensity <= 1.0F);
+    WeatherSystem stormWeather(999U, 0.0);
+    stormWeather.setManual(WeatherType::storm, 0.0);
+    bool observedLightning = false;
+    for (int tick = 0; tick <= 300; ++tick) {
+        const double time = static_cast<double>(tick) * 0.1;
+        stormWeather.update(time, 0.1F, Biome::plains);
+        observedLightning = observedLightning || stormWeather.renderState().lightning > 0.0F;
+    }
+    assert(observedLightning);
+    static_assert(WeatherSystem::rainParticleCapacity == 2'048);
+    static_assert(WeatherSystem::snowParticleCapacity == 3'072);
+    static_assert(WeatherSystem::stormParticleCapacity == 4'096);
 
     const Mat4 identity = Mat4::identity();
     const Mat4 combined = identity * identity;
