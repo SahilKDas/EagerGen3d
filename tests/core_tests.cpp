@@ -220,6 +220,10 @@ int main() {
     assert(world.findChunk({0, 0}) == nullptr);
     assert((world.center() == ChunkCoord{10, 0}));
 
+    World maximumDistanceWorld(1U, 24);
+    assert(maximumDistanceWorld.maximumChunkCount() == 2'401);
+    assert(maximumDistanceWorld.maximumChunkCount() * voxelsPerChunk < 151ULL * 1024ULL * 1024ULL);
+
     World meshWorld(7U, 1);
     meshWorld.update({0.0F, 60.0F, 0.0F}, 1);
     Chunk* solidChunk = meshWorld.findChunk({0, 0});

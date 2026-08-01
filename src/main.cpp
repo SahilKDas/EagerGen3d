@@ -16,10 +16,18 @@ int main(int argc, char** argv) {
     try {
         std::uint32_t seed = 0xE43A9B17U;
         bool captureMouse = true;
+        int renderDistance = 20;
         for (int argument = 1; argument < argc; ++argument) {
             const std::string value(argv[argument]);
             if (value == "--no-capture") {
                 captureMouse = false;
+            } else if (value == "--render-distance") {
+                if (++argument >= argc) {
+                    throw std::invalid_argument("--render-distance requires a chunk count");
+                }
+                renderDistance = std::stoi(argv[argument]);
+            } else if (value.starts_with("--render-distance=")) {
+                renderDistance = std::stoi(value.substr(std::string("--render-distance=").size()));
             } else {
                 seed = static_cast<std::uint32_t>(std::stoul(value));
             }
@@ -27,7 +35,7 @@ int main(int argc, char** argv) {
 
         eager::Window window(1280, 720, "EagerGen3D - Procedural Voxel Caves", captureMouse);
         eager::Renderer renderer;
-        eager::World world(seed, 4);
+        eager::World world(seed, renderDistance);
         eager::WeatherSystem weather(seed, glfwGetTime());
         const float spawnY = static_cast<float>(std::min(world.surfaceHeightAt(0, 0) + 28,
                                                         eager::chunkSizeY - 8));
@@ -88,8 +96,8 @@ int main(int argc, char** argv) {
             }
 
             // Fixed per-frame budgets avoid long stalls while crossing chunk boundaries.
-            world.update(camera.position(), 1);
-            renderer.updateMeshes(world, 2);
+            world.update(camera.position(), 2);
+            renderer.updateMeshes(world, camera.position(), 4);
             renderer.render(world, camera, weather.renderState(), window.console(),
                             input.framebufferWidth, input.framebufferHeight);
             window.swapBuffers();

@@ -8,8 +8,8 @@
 namespace eager {
 
 World::World(std::uint32_t seed, int loadRadius) : generator_(seed), loadRadius_(loadRadius) {
-    if (loadRadius < 1 || loadRadius > 12) {
-        throw std::invalid_argument("chunk load radius must be between 1 and 12");
+    if (loadRadius < 1 || loadRadius > 24) {
+        throw std::invalid_argument("chunk load radius must be between 1 and 24");
     }
     chunks_.reserve(maximumChunkCount());
     loadQueue_.reserve(maximumChunkCount());

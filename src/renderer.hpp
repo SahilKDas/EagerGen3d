@@ -28,7 +28,7 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    void updateMeshes(World& world, int meshBuildBudget = 2);
+    void updateMeshes(World& world, const Vec3& cameraPosition, int meshBuildBudget = 4);
     void render(const World& world, const Camera& camera, const WeatherRenderState& weather,
                 const CommandConsole& console, int framebufferWidth, int framebufferHeight);
 
@@ -95,6 +95,7 @@ private:
     GLint uiColorLocation_{-1};
     std::unordered_map<ChunkCoord, GpuMesh, ChunkCoordHash> meshes_;
     std::vector<ChunkCoord> waterDrawOrder_;
+    std::vector<ChunkCoord> meshBuildOrder_;
     std::size_t gpuMeshBytes_{};
     Mesher mesher_;
     ChunkMesh scratchMesh_;

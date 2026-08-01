@@ -35,8 +35,7 @@ Vec3 Camera::right() const { return normalize(cross(forward(), {0.0F, 1.0F, 0.0F
 Mat4 Camera::viewMatrix() const { return lookAt(position_, position_ + forward(), {0.0F, 1.0F, 0.0F}); }
 
 Mat4 Camera::projectionMatrix(float aspectRatio) const {
-    return perspective(radians(fieldOfViewDegrees_), aspectRatio, 0.1F, 640.0F);
+    return perspective(radians(fieldOfViewDegrees_), aspectRatio, 0.1F, 1200.0F);
 }
 
 } // namespace eager
-

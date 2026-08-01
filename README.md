@@ -29,6 +29,13 @@ An optional unsigned integer argument selects the deterministic world seed:
 Pass `--no-capture` to keep the system pointer free while profiling or taking screenshots.
 It can be combined with a seed in either order.
 
+The default render distance is 20 chunks (320 blocks from the camera). Override it from 1 to
+24 chunks with `--render-distance N` or `--render-distance=N`:
+
+```powershell
+.\build\eagergen3d.exe 12345 --render-distance 24
+```
+
 On Debian-family Linux systems, the development packages are typically `libglfw3-dev`,
 `libgl1-mesa-dev`, `cmake`, and `ninja-build`.
 
@@ -72,8 +79,8 @@ Weather is visual and never mutates the voxel data.
 
 ### Memory limits
 
-The default radius is four, so at most 81 chunks can be resident. Each chunk stores
-`16 x 256 x 16` one-byte blocks (64 KiB), giving exactly 5.06 MiB of voxel payload. A
+The default radius is 20, so at most 1,681 chunks can be resident. Each chunk stores
+`16 x 256 x 16` one-byte blocks (64 KiB), giving at most 105.06 MiB of voxel payload. A
 render vertex is eight packed bytes and contains local integer position (including 16-bit Y),
 material, and normal. The renderer enforces a hard 128 MiB combined VBO budget and the mesher
 enforces a 300,000-vertex (2.29 MiB) per-build cap. One reusable CPU scratch mesh is kept.

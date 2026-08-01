@@ -302,6 +302,7 @@ Renderer::Renderer() {
     glEnable(GL_PROGRAM_POINT_SIZE);
     meshes_.reserve(128);
     waterDrawOrder_.reserve(128);
+    meshBuildOrder_.reserve(2'500);
 }
 
 Renderer::~Renderer() {
@@ -414,7 +415,7 @@ void Renderer::upload(ChunkCoord coordinate, const ChunkMesh& mesh) {
     meshes_.emplace(coordinate, gpuMesh);
 }
 
-void Renderer::updateMeshes(World& world, int meshBuildBudget) {
+void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBuildBudget) {
     for (auto iterator = meshes_.begin(); iterator != meshes_.end();) {
         if (!world.chunks().contains(iterator->first)) {
             const ChunkCoord coordinate = iterator->first;
@@ -425,9 +426,27 @@ void Renderer::updateMeshes(World& world, int meshBuildBudget) {
         }
     }
 
+    meshBuildOrder_.clear();
+    for (const auto& [coordinate, chunk] : world.chunks()) {
+        if (chunk->meshDirty) {
+            meshBuildOrder_.push_back(coordinate);
+        }
+    }
+    std::sort(meshBuildOrder_.begin(), meshBuildOrder_.end(), [cameraPosition](ChunkCoord a, ChunkCoord b) {
+        const float ax = static_cast<float>(a.x * chunkSizeX + chunkSizeX / 2) - cameraPosition.x;
+        const float az = static_cast<float>(a.z * chunkSizeZ + chunkSizeZ / 2) - cameraPosition.z;
+        const float bx = static_cast<float>(b.x * chunkSizeX + chunkSizeX / 2) - cameraPosition.x;
+        const float bz = static_cast<float>(b.z * chunkSizeZ + chunkSizeZ / 2) - cameraPosition.z;
+        return ax * ax + az * az < bx * bx + bz * bz;
+    });
+
     int built = 0;
-    for (auto& [coordinate, chunk] : world.chunks()) {
-        if (built >= meshBuildBudget || !chunk->meshDirty) {
+    for (const ChunkCoord coordinate : meshBuildOrder_) {
+        if (built >= meshBuildBudget) {
+            break;
+        }
+        Chunk* chunk = world.findChunk(coordinate);
+        if (chunk == nullptr || !chunk->meshDirty) {
             continue;
         }
         mesher_.buildInto(*chunk, world, scratchMesh_);
