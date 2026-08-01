@@ -5,6 +5,7 @@
 #include "gl_api.hpp"
 #include "mesher.hpp"
 #include "voxel.hpp"
+#include "visibility.hpp"
 #include "weather.hpp"
 
 #include <cstddef>
@@ -22,6 +23,14 @@ public:
     static constexpr std::size_t maximumUiVertices = 12'000;
     static constexpr std::size_t effectsCpuGpuBudgetBytes = 512ULL * 1024ULL;
 
+    struct VisibilityStats {
+        std::size_t residentChunks{};
+        std::size_t visibleChunks{};
+        std::size_t distanceCulledChunks{};
+        std::size_t frustumCulledChunks{};
+        std::size_t drawCalls{};
+    };
+
     Renderer();
     ~Renderer();
 
@@ -34,6 +43,7 @@ public:
 
     [[nodiscard]] std::size_t gpuMeshBytes() const { return gpuMeshBytes_; }
     [[nodiscard]] std::size_t meshCount() const { return meshes_.size(); }
+    [[nodiscard]] const VisibilityStats& visibilityStats() const { return visibilityStats_; }
 
 private:
     struct WeatherVertex {
@@ -81,6 +91,8 @@ private:
     GLint darknessLocation_{-1};
     GLint lightningLocation_{-1};
     GLint windIntensityLocation_{-1};
+    GLint renderFogStartLocation_{-1};
+    GLint renderFogEndLocation_{-1};
     GLuint weatherProgram_{};
     GLuint weatherVao_{};
     GLuint weatherVbo_{};
@@ -96,11 +108,13 @@ private:
     std::unordered_map<ChunkCoord, GpuMesh, ChunkCoordHash> meshes_;
     std::vector<ChunkCoord> waterDrawOrder_;
     std::vector<ChunkCoord> meshBuildOrder_;
+    std::vector<ChunkCoord> visibleDrawOrder_;
     std::size_t gpuMeshBytes_{};
     Mesher mesher_;
     ChunkMesh scratchMesh_;
     std::vector<WeatherVertex> weatherVertices_;
     std::vector<UiVertex> uiVertices_;
+    VisibilityStats visibilityStats_;
 };
 
 static_assert(2 * (Renderer::maximumWeatherVertices * 16 + Renderer::maximumUiVertices * 8) <=

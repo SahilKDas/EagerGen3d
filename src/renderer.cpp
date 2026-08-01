@@ -95,6 +95,8 @@ uniform float uTime;
 uniform float uFogIntensity;
 uniform float uDarkness;
 uniform float uLightning;
+uniform float uRenderFogStart;
+uniform float uRenderFogEnd;
 out vec4 fragmentColor;
 
 void main() {
@@ -119,8 +121,8 @@ void main() {
     vec3 clearFog = vec3(0.49, 0.68, 0.84);
     vec3 stormFog = vec3(0.22, 0.27, 0.32) + vec3(uLightning * 0.42);
     vec3 fogColor = mix(clearFog, stormFog, clamp(uDarkness + uFogIntensity * 0.35, 0.0, 1.0));
-    float fogStart = mix(180.0, 18.0, uFogIntensity);
-    float fogEnd = mix(300.0, 72.0, uFogIntensity);
+    float fogStart = mix(uRenderFogStart, 18.0, uFogIntensity);
+    float fogEnd = mix(uRenderFogEnd, 72.0, uFogIntensity);
     float fog = smoothstep(fogStart, fogEnd, max(vDistance, 0.0));
     fragmentColor = vec4(mix(lit, fogColor, fog), mix(alpha, 1.0, fog));
 }
@@ -294,15 +296,18 @@ Renderer::Renderer() {
     darknessLocation_ = gl::GetUniformLocation(program_, "uDarkness");
     lightningLocation_ = gl::GetUniformLocation(program_, "uLightning");
     windIntensityLocation_ = gl::GetUniformLocation(program_, "uWindIntensity");
+    renderFogStartLocation_ = gl::GetUniformLocation(program_, "uRenderFogStart");
+    renderFogEndLocation_ = gl::GetUniformLocation(program_, "uRenderFogEnd");
     createEffectsResources();
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glFrontFace(GL_CCW);
     glEnable(GL_PROGRAM_POINT_SIZE);
-    meshes_.reserve(128);
-    waterDrawOrder_.reserve(128);
+    meshes_.reserve(2'500);
+    waterDrawOrder_.reserve(2'500);
     meshBuildOrder_.reserve(2'500);
+    visibleDrawOrder_.reserve(2'500);
 }
 
 Renderer::~Renderer() {
@@ -618,7 +623,7 @@ void Renderer::renderOverlay(const CommandConsole& console, int width, int heigh
     gl::BindVertexArray(0);
 }
 
-void Renderer::render(const World&, const Camera& camera, const WeatherRenderState& weather,
+void Renderer::render(const World& world, const Camera& camera, const WeatherRenderState& weather,
                       const CommandConsole& console, int framebufferWidth, int framebufferHeight) {
     if (framebufferWidth <= 0 || framebufferHeight <= 0) {
         return;
@@ -642,7 +647,34 @@ void Renderer::render(const World&, const Camera& camera, const WeatherRenderSta
     gl::Uniform1f(darknessLocation_, weather.darkness);
     gl::Uniform1f(lightningLocation_, weather.lightning);
     gl::Uniform1f(windIntensityLocation_, weather.windIntensity);
+    const float maximumViewDistance = static_cast<float>((world.loadRadius() + 1) * chunkSizeX);
+    gl::Uniform1f(renderFogStartLocation_, maximumViewDistance * 0.76F);
+    gl::Uniform1f(renderFogEndLocation_, maximumViewDistance);
+
+    visibilityStats_ = {};
+    visibilityStats_.residentChunks = meshes_.size();
+    visibleDrawOrder_.clear();
+    const VisibilityCuller culler(viewProjection, camera.position(), maximumViewDistance);
     for (const auto& [coordinate, mesh] : meshes_) {
+        (void)mesh;
+        const float minimumX = static_cast<float>(coordinate.x * chunkSizeX);
+        const float minimumZ = static_cast<float>(coordinate.z * chunkSizeZ);
+        const AxisAlignedBox bounds{{minimumX, 0.0F, minimumZ},
+                                    {minimumX + chunkSizeX, static_cast<float>(chunkSizeY),
+                                     minimumZ + chunkSizeZ}};
+        const CullResult result = culler.classify(bounds);
+        if (result == CullResult::visible) {
+            visibleDrawOrder_.push_back(coordinate);
+        } else if (result == CullResult::distance) {
+            ++visibilityStats_.distanceCulledChunks;
+        } else {
+            ++visibilityStats_.frustumCulledChunks;
+        }
+    }
+    visibilityStats_.visibleChunks = visibleDrawOrder_.size();
+
+    for (const ChunkCoord coordinate : visibleDrawOrder_) {
+        const GpuMesh& mesh = meshes_.at(coordinate);
         if (mesh.opaque.vertexCount == 0) {
             continue;
         }
@@ -650,10 +682,12 @@ void Renderer::render(const World&, const Camera& camera, const WeatherRenderSta
                       static_cast<float>(coordinate.z * chunkSizeZ));
         gl::BindVertexArray(mesh.opaque.vao);
         glDrawArrays(GL_TRIANGLES, 0, mesh.opaque.vertexCount);
+        ++visibilityStats_.drawCalls;
     }
 
     waterDrawOrder_.clear();
-    for (const auto& [coordinate, mesh] : meshes_) {
+    for (const ChunkCoord coordinate : visibleDrawOrder_) {
+        const GpuMesh& mesh = meshes_.at(coordinate);
         if (mesh.water.vertexCount > 0) {
             waterDrawOrder_.push_back(coordinate);
         }
@@ -676,6 +710,7 @@ void Renderer::render(const World&, const Camera& camera, const WeatherRenderSta
                       static_cast<float>(coordinate.z * chunkSizeZ));
         gl::BindVertexArray(mesh.water.vao);
         glDrawArrays(GL_TRIANGLES, 0, mesh.water.vertexCount);
+        ++visibilityStats_.drawCalls;
     }
     glEnable(GL_CULL_FACE);
     glDepthMask(GL_TRUE);

@@ -5,6 +5,7 @@
 #include "noise.hpp"
 #include "terrain_generator.hpp"
 #include "voxel.hpp"
+#include "visibility.hpp"
 #include "world.hpp"
 #include "weather.hpp"
 
@@ -27,6 +28,12 @@ int main() {
     assert(nearlyEqual(camera.pitch(), 89.0F));
     camera.move(MovementInput{.forward = 1.0F}, 1.0F);
     assert(nearlyEqual(length(camera.position()), 22.0F));
+
+    const VisibilityCuller unitCuller(Mat4::identity(), {0.0F, 0.0F, 0.0F}, 10.0F);
+    assert(unitCuller.classify({{-0.5F, -0.5F, -0.5F}, {0.5F, 0.5F, 0.5F}}) == CullResult::visible);
+    assert(unitCuller.classify({{2.0F, -0.5F, -0.5F}, {3.0F, 0.5F, 0.5F}}) == CullResult::frustum);
+    const VisibilityCuller shortCuller(Mat4::identity(), {0.0F, 0.0F, 0.0F}, 1.0F);
+    assert(shortCuller.classify({{3.0F, -0.5F, -0.5F}, {4.0F, 0.5F, 0.5F}}) == CullResult::distance);
 
     CommandConsole console;
     console.open();

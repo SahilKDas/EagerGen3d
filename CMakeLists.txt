@@ -16,6 +16,7 @@ add_library(eager_core
     src/command_console.cpp
     src/noise.cpp
     src/terrain_generator.cpp
+    src/visibility.cpp
     src/weather.cpp
     src/world.cpp
     src/mesher.cpp

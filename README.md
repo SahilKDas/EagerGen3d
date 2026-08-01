@@ -74,6 +74,7 @@ Weather is visual and never mutates the voxel data.
 - `terrain_generator.*`: biome heightmaps, oceans, cave carving, vegetation, and ruins
 - `voxel.hpp` / `world.*`: compact chunks and radius-bounded infinite-world streaming
 - `mesher.*`: cross-chunk face culling and 3-axis greedy quad merging
+- `visibility.*`: reusable distance and six-plane AABB frustum culling for chunks and future entities
 - `gl_api.*` / `renderer.*`: minimal GL loader, shaders, GPU ownership, and drawing
 - `weather.*`: deterministic manual/automatic weather state and lightning scheduling
 
@@ -86,12 +87,12 @@ material, and normal. The renderer enforces a hard 128 MiB combined VBO budget a
 enforces a 300,000-vertex (2.29 MiB) per-build cap. One reusable CPU scratch mesh is kept.
 
 Weather uses at most 4,096 rain streaks or 3,072 snowflakes. Its reusable CPU/GPU particle
-and procedural-text buffers total less than 0.5 MiB. Together, explicitly controlled terrain
-and effects data remains below roughly 138 MiB. At the default
-1280x720 window, framebuffer storage is small enough to retain substantial headroom beneath
-the 0.5 GB total RAM + VRAM requirement, including executable, GLFW/OpenGL driver, container,
-and hash-table overhead. If pathological geometry reaches the GPU budget, farther dirty chunks
-remain queued rather than exceeding the cap.
+and procedural-text buffers total less than 0.5 MiB. Together, explicitly controlled voxel,
+mesh, meshing-scratch, and effects data remains below roughly 236 MiB at the default radius
+and 281 MiB at the hard radius-24 maximum. At the default 1280x720 window, framebuffer storage
+is small enough to retain substantial headroom beneath the 0.5 GB total RAM + VRAM requirement,
+including executable, GLFW/OpenGL driver, container, and hash-table overhead. If pathological
+geometry reaches the GPU budget, farther dirty chunks remain queued rather than exceeding the cap.
 
 Colors are derived in the vertex shader. Every material has procedurally varied color, deep
 stone grades to dark gray, upward surfaces are sunlit, cave ceilings are darkened, snow has a
