@@ -26,7 +26,7 @@ Vertex makeVertex(const std::array<int, 3>& position, Block block, int axis, int
     auto* normal = &vertex.normalX;
     normal[axis] = static_cast<std::int8_t>(direction);
     // Mild directional ambient term without a texture or extra float attributes.
-    vertex.ambient = static_cast<std::uint8_t>(axis == 1 ? (direction > 0 ? 255 : 150) : 205);
+    vertex.ambient = static_cast<std::uint8_t>(axis == 1 ? (direction > 0 ? 127 : 75) : 102);
     return vertex;
 }
 

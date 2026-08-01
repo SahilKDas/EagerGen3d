@@ -8,12 +8,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(EAGERGEN3D_BUILD_TESTS "Build lightweight unit tests" ON)
 
+find_package(glfw3 3.3 REQUIRED)
+find_package(OpenGL REQUIRED)
+
 add_library(eager_core
     src/camera.cpp
     src/noise.cpp
     src/terrain_generator.cpp
     src/world.cpp
     src/mesher.cpp
+    src/window.cpp
+    src/gl_api.cpp
+    src/renderer.cpp
 )
 target_include_directories(eager_core PUBLIC src)
 target_compile_options(eager_core PRIVATE
@@ -22,6 +28,7 @@ target_compile_options(eager_core PRIVATE
 )
 
 add_executable(eagergen3d src/main.cpp)
+target_link_libraries(eager_core PUBLIC glfw OpenGL::GL)
 target_link_libraries(eagergen3d PRIVATE eager_core)
 
 if(EAGERGEN3D_BUILD_TESTS)
