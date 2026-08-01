@@ -252,9 +252,9 @@ int main() {
     assert(world.findChunk({0, 0}) == nullptr);
     assert((world.center() == ChunkCoord{10, 0}));
 
-    World maximumDistanceWorld(1U, 24);
-    assert(maximumDistanceWorld.maximumChunkCount() == 2'401);
-    assert(maximumDistanceWorld.maximumChunkCount() * voxelsPerChunk < 151ULL * 1024ULL * 1024ULL);
+    World maximumDistanceWorld(1U, 20);
+    assert(maximumDistanceWorld.maximumChunkCount() == 1'681);
+    assert(maximumDistanceWorld.maximumChunkCount() * voxelsPerChunk < 106ULL * 1024ULL * 1024ULL);
 
     World defaultDistanceWorld(1U);
     assert(defaultDistanceWorld.maximumChunkCount() == 1'681);
