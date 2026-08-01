@@ -1,4 +1,5 @@
 #include "camera.hpp"
+#include "command_console.hpp"
 #include "math.hpp"
 #include "mesher.hpp"
 #include "noise.hpp"
@@ -25,6 +26,32 @@ int main() {
     assert(nearlyEqual(camera.pitch(), 89.0F));
     camera.move(MovementInput{.forward = 1.0F}, 1.0F);
     assert(nearlyEqual(length(camera.position()), 22.0F));
+
+    CommandConsole console;
+    console.open();
+    for (const char character : std::string_view{"weather rain"}) {
+        console.insert(character);
+    }
+    console.backspace();
+    console.insert('n');
+    assert(console.text() == "/weather rain");
+    console.submit();
+    assert(console.hasSubmission());
+    const ParsedCommand rainCommand = parseCommand(console.submission());
+    assert(rainCommand.valid() && rainCommand.kind == CommandKind::weather);
+    assert(rainCommand.weather == WeatherCommand::rain);
+    console.clearSubmission();
+    console.open();
+    console.historyPrevious();
+    assert(console.text() == "/weather rain");
+    console.historyNext();
+    assert(console.text() == "/");
+    console.cancel();
+    assert(!console.active());
+    assert(parseCommand("/weather").weather == WeatherCommand::query);
+    assert(parseCommand(" /WEATHER AUTO ").weather == WeatherCommand::automatic);
+    assert(parseCommand("/help").kind == CommandKind::help);
+    assert(!parseCommand("/weather hail").valid());
 
     const Mat4 identity = Mat4::identity();
     const Mat4 combined = identity * identity;

@@ -13,6 +13,7 @@ find_package(OpenGL REQUIRED)
 
 add_library(eager_core
     src/camera.cpp
+    src/command_console.cpp
     src/noise.cpp
     src/terrain_generator.cpp
     src/world.cpp
