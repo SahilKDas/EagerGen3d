@@ -177,12 +177,12 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
                 material,
             };
         };
-        for (int z = 0; z < chunkSizeZ; ++z) {
-            for (int x = 0; x < chunkSizeX; ++x) {
+        for (int z = 0; z < chunkSizeZ; z += distantCellSize) {
+            for (int x = 0; x < chunkSizeX; x += distantCellSize) {
                 const auto [p00, m00] = heightPoint(x, z);
-                const auto [p10, m10] = heightPoint(x + 1, z);
-                const auto [p11, m11] = heightPoint(x + 1, z + 1);
-                const auto [p01, m01] = heightPoint(x, z + 1);
+                const auto [p10, m10] = heightPoint(x + distantCellSize, z);
+                const auto [p11, m11] = heightPoint(x + distantCellSize, z + distantCellSize);
+                const auto [p01, m01] = heightPoint(x, z + distantCellSize);
                 (void)m10;
                 (void)m01;
                 if (!appendTriangle(mesh, mesh.opaqueVertices, p00, p11, p10, m11) ||

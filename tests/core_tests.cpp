@@ -147,17 +147,7 @@ int main() {
     assert(positiveModulo(-1, 16) == 15);
     static_assert(chunkSizeY == 256);
     static_assert(voxelsPerChunk == 65'536);
-    static_assert(packedVoxelBytes == 32'768);
     static_assert(sizeof(Vertex) == 10);
-
-    Chunk packedChunk;
-    packedChunk.set(0, 0, 0, Block::cactus);
-    packedChunk.set(1, 0, 0, Block::snow);
-    assert(packedChunk.get(0, 0, 0) == Block::cactus);
-    assert(packedChunk.get(1, 0, 0) == Block::snow);
-    packedChunk.set(0, 0, 0, Block::air);
-    assert(packedChunk.get(0, 0, 0) == Block::air);
-    assert(packedChunk.get(1, 0, 0) == Block::snow);
 
     TerrainGenerator generator(42U);
     Chunk chunk({-1, 2});
@@ -238,15 +228,10 @@ int main() {
     std::size_t structureBlocks = 0;
     for (const auto& [coordinate, generatedChunk] : featureWorld.chunks()) {
         (void)coordinate;
-        for (int y = 0; y < chunkSizeY; ++y) {
-            for (int z = 0; z < chunkSizeZ; ++z) {
-                for (int x = 0; x < chunkSizeX; ++x) {
-                    const Block block = generatedChunk->get(x, y, z);
-                    waterBlocks += block == Block::water;
-                    foliageBlocks += block == Block::wood || block == Block::leaves;
-                    structureBlocks += block == Block::brick;
-                }
-            }
+        for (const Block block : generatedChunk->voxels()) {
+            waterBlocks += block == Block::water;
+            foliageBlocks += block == Block::wood || block == Block::leaves;
+            structureBlocks += block == Block::brick;
         }
     }
     assert(waterBlocks > 0);
@@ -257,7 +242,7 @@ int main() {
     world.update({0.0F, 70.0F, 0.0F}, 100);
     assert(world.chunks().size() == 25);
     assert(world.chunks().size() <= world.maximumChunkCount());
-    assert(world.voxelMemoryBytes() == 25 * packedVoxelBytes);
+    assert(world.voxelMemoryBytes() == 25 * voxelsPerChunk);
     assert(world.blockAt(0, 0, 0) == Block::stone);
     assert(world.surfaceHeightAt(0, 0) == generator.surfaceHeight(0, 0));
     assert(world.biomeAt(0, 0) == generator.biomeAt(0, 0));
@@ -269,7 +254,7 @@ int main() {
 
     World maximumDistanceWorld(1U, 20);
     assert(maximumDistanceWorld.maximumChunkCount() == 1'681);
-    assert(maximumDistanceWorld.maximumChunkCount() * packedVoxelBytes < 53ULL * 1024ULL * 1024ULL);
+    assert(maximumDistanceWorld.maximumChunkCount() * voxelsPerChunk < 106ULL * 1024ULL * 1024ULL);
 
     World defaultDistanceWorld(1U);
     assert(defaultDistanceWorld.maximumChunkCount() == 1'681);
@@ -309,7 +294,9 @@ int main() {
 
     const ChunkMesh distantMesh = Mesher{}.build(*solidChunk, meshWorld, MeshDetail::distantHeightfield);
     assert(!distantMesh.capacityExceeded);
-    assert(distantMesh.opaqueVertices.size() == static_cast<std::size_t>(chunkSizeX * chunkSizeZ * 6));
+    const std::size_t distantCells = static_cast<std::size_t>(chunkSizeX / Mesher::distantCellSize) *
+                                     static_cast<std::size_t>(chunkSizeZ / Mesher::distantCellSize);
+    assert(distantMesh.opaqueVertices.size() == distantCells * 6);
     assert(distantMesh.waterVertices.empty());
     assert(distantMesh.opaqueVertices.front().x % 16 == 8);
 

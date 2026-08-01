@@ -32,7 +32,7 @@ public:
     [[nodiscard]] ChunkMap& chunks() { return chunks_; }
     [[nodiscard]] int loadRadius() const { return loadRadius_; }
     [[nodiscard]] std::size_t maximumChunkCount() const;
-    [[nodiscard]] std::size_t voxelMemoryBytes() const { return chunks_.size() * packedVoxelBytes; }
+    [[nodiscard]] std::size_t voxelMemoryBytes() const { return chunks_.size() * voxelsPerChunk; }
     [[nodiscard]] ChunkCoord center() const { return center_; }
 
 private:

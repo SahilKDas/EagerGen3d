@@ -952,8 +952,16 @@ void Renderer::updateMeshes(World& world, const Vec3& cameraPosition, int meshBu
     }
     for (auto& [coordinate, chunk] : world.chunks()) {
         const auto mesh = meshes_.find(coordinate);
-        if (mesh != meshes_.end() && mesh->second.detail != desiredDetail(coordinate)) {
-            chunk->meshDirty = true;
+        if (mesh != meshes_.end()) {
+            const MeshDetail detail = desiredDetail(coordinate);
+            if (mesh->second.detail != detail) {
+                chunk->meshDirty = true;
+            } else if (detail == MeshDetail::distantHeightfield) {
+                // Distant geometry queries deterministic surface heights and only this
+                // chunk's water. Neighbor arrival cannot change it, so discard the
+                // conservative voxel-neighbor dirty flag instead of rebuilding it.
+                chunk->meshDirty = false;
+            }
         }
     }
     if (meshBuildBudget <= 0) return;

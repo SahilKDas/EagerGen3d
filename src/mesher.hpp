@@ -45,6 +45,7 @@ class Mesher {
 public:
     // 300k fixed-point vertices cap transient CPU memory at ~2.86 MiB per build.
     static constexpr std::size_t maximumVerticesPerChunk = 300'000;
+    static constexpr int distantCellSize = 2;
 
     [[nodiscard]] ChunkMesh build(const Chunk& chunk, const World& world,
                                   MeshDetail detail = MeshDetail::fullSurface) const;
