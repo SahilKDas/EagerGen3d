@@ -20,13 +20,11 @@ constexpr bool opaque(Block block) { return block != Block::air && block != Bloc
 Vertex makeVertex(const std::array<int, 3>& position, Block block, int axis, int direction) {
     Vertex vertex{};
     vertex.x = static_cast<std::uint8_t>(position[0]);
-    vertex.y = static_cast<std::uint8_t>(position[1]);
     vertex.z = static_cast<std::uint8_t>(position[2]);
+    vertex.y = static_cast<std::uint16_t>(position[1]);
     vertex.material = static_cast<std::uint8_t>(block);
     auto* normal = &vertex.normalX;
     normal[axis] = static_cast<std::int8_t>(direction);
-    // Mild directional ambient term without a texture or extra float attributes.
-    vertex.ambient = static_cast<std::uint8_t>(axis == 1 ? (direction > 0 ? 127 : 75) : 102);
     return vertex;
 }
 

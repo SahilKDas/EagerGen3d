@@ -13,13 +13,12 @@ class World;
 #pragma pack(push, 1)
 struct Vertex {
     std::uint8_t x{};
-    std::uint8_t y{};
     std::uint8_t z{};
+    std::uint16_t y{};
     std::uint8_t material{};
     std::int8_t normalX{};
     std::int8_t normalY{};
     std::int8_t normalZ{};
-    std::uint8_t ambient{255};
 };
 #pragma pack(pop)
 

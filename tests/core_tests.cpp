@@ -41,6 +41,9 @@ int main() {
     assert(floorDivide(-16, 16) == -1);
     assert(floorDivide(-17, 16) == -2);
     assert(positiveModulo(-1, 16) == 15);
+    static_assert(chunkSizeY == 256);
+    static_assert(voxelsPerChunk == 65'536);
+    static_assert(sizeof(Vertex) == 8);
 
     TerrainGenerator generator(42U);
     Chunk chunk({-1, 2});
@@ -121,6 +124,11 @@ int main() {
     assert(solidMesh.quadCount() == 6);
     assert(solidMesh.opaqueVertices.size() == 36);
     assert(solidMesh.waterVertices.empty());
+    bool foundMaximumHeightVertex = false;
+    for (const Vertex& vertex : solidMesh.opaqueVertices) {
+        foundMaximumHeightVertex = foundMaximumHeightVertex || vertex.y == chunkSizeY;
+    }
+    assert(foundMaximumHeightVertex);
 
     for (int y = 0; y < chunkSizeY; ++y) {
         for (int z = 0; z < chunkSizeZ; ++z) {

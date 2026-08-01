@@ -8,7 +8,7 @@
 namespace eager {
 
 inline constexpr int chunkSizeX = 16;
-inline constexpr int chunkSizeY = 128;
+inline constexpr int chunkSizeY = 256;
 inline constexpr int chunkSizeZ = 16;
 inline constexpr std::size_t voxelsPerChunk = chunkSizeX * chunkSizeY * chunkSizeZ;
 
@@ -68,7 +68,7 @@ private:
 };
 
 static_assert(sizeof(Block) == 1);
-static_assert(voxelsPerChunk == 32768);
+static_assert(voxelsPerChunk == 65536);
 
 inline constexpr int floorDivide(int value, int divisor) {
     const int quotient = value / divisor;

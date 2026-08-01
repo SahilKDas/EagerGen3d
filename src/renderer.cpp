@@ -15,8 +15,10 @@ namespace {
 
 constexpr const char* vertexShaderSource = R"GLSL(
 #version 330 core
-layout(location = 0) in uvec4 aPositionMaterial;
-layout(location = 1) in ivec4 aNormalAmbient;
+layout(location = 0) in uvec2 aHorizontalPosition;
+layout(location = 1) in uint aHeight;
+layout(location = 2) in uint aMaterial;
+layout(location = 3) in ivec3 aNormal;
 
 uniform mat4 uViewProjection;
 uniform vec2 uChunkOrigin;
@@ -30,11 +32,11 @@ out vec3 vWorldPosition;
 flat out uint vMaterial;
 
 void main() {
-    vec3 worldPosition = vec3(float(aPositionMaterial.x) + uChunkOrigin.x,
-                              float(aPositionMaterial.y),
-                              float(aPositionMaterial.z) + uChunkOrigin.y);
-    uint material = aPositionMaterial.w;
-    vec3 normal = vec3(aNormalAmbient.xyz);
+    vec3 worldPosition = vec3(float(aHorizontalPosition.x) + uChunkOrigin.x,
+                              float(aHeight),
+                              float(aHorizontalPosition.y) + uChunkOrigin.y);
+    uint material = aMaterial;
+    vec3 normal = vec3(aNormal);
     if (material == 4u && worldPosition.y > 52.5) {
         worldPosition.y += sin(worldPosition.x * 0.31 + uTime * 0.85) * 0.035;
         worldPosition.y += sin(worldPosition.z * 0.23 - uTime * 0.62) * 0.025;
@@ -66,7 +68,7 @@ void main() {
     }
     vColor = color;
     vNormal = normal;
-    vAmbient = float(aNormalAmbient.w) / 127.0;
+    vAmbient = normal.y > 0.5 ? 1.0 : (normal.y < -0.5 ? 0.59 : 0.80);
     vWorldPosition = worldPosition;
     vMaterial = material;
     vec4 clipPosition = uViewProjection * vec4(worldPosition, 1.0);
@@ -207,9 +209,13 @@ void Renderer::uploadBuffer(GpuBuffer& destination, const std::vector<Vertex>& v
     gl::BindBuffer(GL_ARRAY_BUFFER, destination.vbo);
     gl::BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(destination.bytes), vertices.data(), GL_STATIC_DRAW);
     gl::EnableVertexAttribArray(0);
-    gl::VertexAttribIPointer(0, 4, GL_UNSIGNED_BYTE, sizeof(Vertex), nullptr);
+    gl::VertexAttribIPointer(0, 2, GL_UNSIGNED_BYTE, sizeof(Vertex), nullptr);
     gl::EnableVertexAttribArray(1);
-    gl::VertexAttribIPointer(1, 4, GL_BYTE, sizeof(Vertex), reinterpret_cast<const void*>(4));
+    gl::VertexAttribIPointer(1, 1, GL_UNSIGNED_SHORT, sizeof(Vertex), reinterpret_cast<const void*>(2));
+    gl::EnableVertexAttribArray(2);
+    gl::VertexAttribIPointer(2, 1, GL_UNSIGNED_BYTE, sizeof(Vertex), reinterpret_cast<const void*>(4));
+    gl::EnableVertexAttribArray(3);
+    gl::VertexAttribIPointer(3, 3, GL_BYTE, sizeof(Vertex), reinterpret_cast<const void*>(5));
     gl::BindVertexArray(0);
 }
 

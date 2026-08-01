@@ -54,9 +54,9 @@ On Debian-family Linux systems, the development packages are typically `libglfw3
 ### Memory limits
 
 The default radius is four, so at most 81 chunks can be resident. Each chunk stores
-`16 × 128 × 16` one-byte blocks (32 KiB), giving exactly 2.53 MiB of voxel payload. A
-render vertex is eight packed bytes and contains local integer position, material, normal,
-and ambient shade. The renderer enforces a hard 128 MiB combined VBO budget and the mesher
+`16 × 256 × 16` one-byte blocks (64 KiB), giving exactly 5.06 MiB of voxel payload. A
+render vertex is eight packed bytes and contains local integer position (including 16-bit Y),
+material, and normal. The renderer enforces a hard 128 MiB combined VBO budget and the mesher
 enforces a 300,000-vertex (2.29 MiB) per-build cap. One reusable CPU scratch mesh is kept.
 
 Together, explicitly controlled terrain data remains below roughly 135 MiB. At the default
