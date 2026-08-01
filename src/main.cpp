@@ -13,11 +13,17 @@
 int main(int argc, char** argv) {
     try {
         std::uint32_t seed = 0xE43A9B17U;
-        if (argc > 1) {
-            seed = static_cast<std::uint32_t>(std::stoul(argv[1]));
+        bool captureMouse = true;
+        for (int argument = 1; argument < argc; ++argument) {
+            const std::string value(argv[argument]);
+            if (value == "--no-capture") {
+                captureMouse = false;
+            } else {
+                seed = static_cast<std::uint32_t>(std::stoul(value));
+            }
         }
 
-        eager::Window window(1280, 720, "EagerGen3D - Procedural Voxel Caves");
+        eager::Window window(1280, 720, "EagerGen3D - Procedural Voxel Caves", captureMouse);
         eager::Renderer renderer;
         eager::World world(seed, 4);
         eager::Camera camera({0.0F, 84.0F, 0.0F});

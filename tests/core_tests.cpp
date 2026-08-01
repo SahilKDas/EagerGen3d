@@ -119,6 +119,19 @@ int main() {
     const ChunkMesh solidMesh = Mesher{}.build(*solidChunk, meshWorld);
     assert(!solidMesh.capacityExceeded);
     assert(solidMesh.quadCount() == 6);
-    assert(solidMesh.vertices.size() == 36);
+    assert(solidMesh.opaqueVertices.size() == 36);
+    assert(solidMesh.waterVertices.empty());
+
+    for (int y = 0; y < chunkSizeY; ++y) {
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                solidChunk->set(x, y, z, Block::air);
+            }
+        }
+    }
+    solidChunk->set(8, 40, 8, Block::water);
+    const ChunkMesh waterMesh = Mesher{}.build(*solidChunk, meshWorld);
+    assert(waterMesh.opaqueVertices.empty());
+    assert(waterMesh.waterVertices.size() == 36);
     return 0;
 }

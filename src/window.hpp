@@ -20,7 +20,7 @@ struct InputFrame {
 
 class Window {
 public:
-    Window(int width, int height, std::string_view title);
+    Window(int width, int height, std::string_view title, bool captureMouse = true);
     ~Window();
 
     Window(const Window&) = delete;
@@ -38,4 +38,3 @@ private:
 };
 
 } // namespace eager
-

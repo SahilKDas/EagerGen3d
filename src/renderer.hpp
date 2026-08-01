@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <unordered_map>
+#include <vector>
 
 namespace eager {
 
@@ -29,21 +30,33 @@ public:
     [[nodiscard]] std::size_t meshCount() const { return meshes_.size(); }
 
 private:
-    struct GpuMesh {
+    struct GpuBuffer {
         GLuint vao{};
         GLuint vbo{};
         GLsizei vertexCount{};
         std::size_t bytes{};
     };
 
+    struct GpuMesh {
+        GpuBuffer opaque;
+        GpuBuffer water;
+
+        [[nodiscard]] std::size_t bytes() const { return opaque.bytes + water.bytes; }
+    };
+
     [[nodiscard]] GLuint compileProgram() const;
     void upload(ChunkCoord coordinate, const ChunkMesh& mesh);
+    void uploadBuffer(GpuBuffer& destination, const std::vector<Vertex>& vertices);
+    void deleteBuffer(GpuBuffer& buffer);
     void erase(ChunkCoord coordinate);
 
     GLuint program_{};
     GLint viewProjectionLocation_{-1};
     GLint chunkOriginLocation_{-1};
+    GLint cameraPositionLocation_{-1};
+    GLint timeLocation_{-1};
     std::unordered_map<ChunkCoord, GpuMesh, ChunkCoordHash> meshes_;
+    std::vector<ChunkCoord> waterDrawOrder_;
     std::size_t gpuMeshBytes_{};
     Mesher mesher_;
     ChunkMesh scratchMesh_;

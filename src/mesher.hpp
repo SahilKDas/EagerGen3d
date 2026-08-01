@@ -26,11 +26,13 @@ struct Vertex {
 static_assert(sizeof(Vertex) == 8, "compact voxel vertices must remain 8 bytes");
 
 struct ChunkMesh {
-    std::vector<Vertex> vertices;
+    std::vector<Vertex> opaqueVertices;
+    std::vector<Vertex> waterVertices;
     bool capacityExceeded{};
 
-    [[nodiscard]] std::size_t bytes() const { return vertices.size() * sizeof(Vertex); }
-    [[nodiscard]] std::size_t quadCount() const { return vertices.size() / 6; }
+    [[nodiscard]] std::size_t vertexCount() const { return opaqueVertices.size() + waterVertices.size(); }
+    [[nodiscard]] std::size_t bytes() const { return vertexCount() * sizeof(Vertex); }
+    [[nodiscard]] std::size_t quadCount() const { return vertexCount() / 6; }
 };
 
 class Mesher {

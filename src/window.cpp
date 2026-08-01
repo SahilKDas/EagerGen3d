@@ -5,7 +5,7 @@
 
 namespace eager {
 
-Window::Window(int width, int height, std::string_view title) {
+Window::Window(int width, int height, std::string_view title, bool captureMouse) {
     if (glfwInit() != GLFW_TRUE) {
         throw std::runtime_error("GLFW initialization failed");
     }
@@ -23,9 +23,11 @@ Window::Window(int width, int height, std::string_view title) {
     }
     glfwMakeContextCurrent(handle_);
     glfwSwapInterval(1);
-    glfwSetInputMode(handle_, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-    if (glfwRawMouseMotionSupported() == GLFW_TRUE) {
-        glfwSetInputMode(handle_, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+    if (captureMouse) {
+        glfwSetInputMode(handle_, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        if (glfwRawMouseMotionSupported() == GLFW_TRUE) {
+            glfwSetInputMode(handle_, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+        }
     }
 }
 
@@ -73,4 +75,3 @@ InputFrame Window::pollInput() {
 void Window::swapBuffers() const { glfwSwapBuffers(handle_); }
 
 } // namespace eager
-

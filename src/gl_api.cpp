@@ -29,6 +29,8 @@ PFNGLUSEPROGRAMPROC UseProgram{};
 PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation{};
 PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv{};
 PFNGLUNIFORM2FPROC Uniform2f{};
+PFNGLUNIFORM3FPROC Uniform3f{};
+PFNGLUNIFORM1FPROC Uniform1f{};
 
 namespace {
 template <typename Function>
@@ -67,8 +69,9 @@ void load() {
     EAGER_LOAD(GetUniformLocation);
     EAGER_LOAD(UniformMatrix4fv);
     EAGER_LOAD(Uniform2f);
+    EAGER_LOAD(Uniform3f);
+    EAGER_LOAD(Uniform1f);
 #undef EAGER_LOAD
 }
 
 } // namespace eager::gl
-

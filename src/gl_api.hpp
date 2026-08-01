@@ -33,8 +33,9 @@ extern PFNGLUSEPROGRAMPROC UseProgram;
 extern PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation;
 extern PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv;
 extern PFNGLUNIFORM2FPROC Uniform2f;
+extern PFNGLUNIFORM3FPROC Uniform3f;
+extern PFNGLUNIFORM1FPROC Uniform1f;
 
 void load();
 
 } // namespace eager::gl
-

@@ -15,7 +15,7 @@ struct MaskCell {
     constexpr bool operator==(const MaskCell&) const = default;
 };
 
-constexpr bool solid(Block block) { return block != Block::air; }
+constexpr bool opaque(Block block) { return block != Block::air && block != Block::water; }
 
 Vertex makeVertex(const std::array<int, 3>& position, Block block, int axis, int direction) {
     Vertex vertex{};
@@ -42,10 +42,14 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) 
     constexpr std::array<int, 3> dimensions{chunkSizeX, chunkSizeY, chunkSizeZ};
     constexpr std::size_t maximumMaskSize = static_cast<std::size_t>(chunkSizeY * chunkSizeZ);
     std::array<MaskCell, maximumMaskSize> mask{};
-    mesh.vertices.clear();
+    mesh.opaqueVertices.clear();
+    mesh.waterVertices.clear();
     mesh.capacityExceeded = false;
-    if (mesh.vertices.capacity() < 24'576) {
-        mesh.vertices.reserve(24'576);
+    if (mesh.opaqueVertices.capacity() < 24'576) {
+        mesh.opaqueVertices.reserve(24'576);
+    }
+    if (mesh.waterVertices.capacity() < 3'072) {
+        mesh.waterVertices.reserve(3'072);
     }
 
     const ChunkCoord coordinate = chunk.coordinate();
@@ -70,9 +74,14 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) 
                     const Block before = sample(position);
                     const Block after = sample(next);
                     MaskCell cell{};
-                    if (solid(before) && !solid(after) && position[axis] >= 0) {
+                    if (opaque(before) && !opaque(after) && position[axis] >= 0) {
                         cell = {before, 1};
-                    } else if (!solid(before) && solid(after) && position[axis] < dimensions[axis] - 1) {
+                    } else if (!opaque(before) && opaque(after) && position[axis] < dimensions[axis] - 1) {
+                        cell = {after, -1};
+                    } else if (before == Block::water && after == Block::air && position[axis] >= 0) {
+                        cell = {before, 1};
+                    } else if (before == Block::air && after == Block::water &&
+                               position[axis] < dimensions[axis] - 1) {
                         cell = {after, -1};
                     }
                     mask[maskIndex++] = cell;
@@ -108,7 +117,7 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) 
                         }
                     }
 
-                    if (mesh.vertices.size() + 6 > maximumVerticesPerChunk) {
+                    if (mesh.vertexCount() + 6 > maximumVerticesPerChunk) {
                         mesh.capacityExceeded = true;
                         return;
                     }
@@ -125,7 +134,8 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) 
                     const std::array<int, 3> puv{pu[0] + dv[0], pu[1] + dv[1], pu[2] + dv[2]};
 
                     auto emit = [&](const std::array<int, 3>& vertexPosition) {
-                        mesh.vertices.push_back(makeVertex(vertexPosition, cell.block, axis, cell.direction));
+                        auto& vertices = cell.block == Block::water ? mesh.waterVertices : mesh.opaqueVertices;
+                        vertices.push_back(makeVertex(vertexPosition, cell.block, axis, cell.direction));
                     };
                     if (cell.direction > 0) {
                         emit(p); emit(pu); emit(puv);

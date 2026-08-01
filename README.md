@@ -5,6 +5,10 @@ unbounded X/Z world at runtime from seeded Simplex noise, carves 3D cave network
 meshes visible faces, and streams a strict square of chunks around a free-flying camera.
 It contains no textures, models, fonts, or other external assets.
 
+The world includes plains, forests, deserts, and tundra; animated oceans and beaches;
+procedural broadleaf trees and cacti; and deterministic ruined stone compounds that remain
+continuous across chunk borders.
+
 ## Build
 
 Requirements are CMake 3.20+, a C++20 compiler, OpenGL 3.3, and GLFW 3.3+.
@@ -21,6 +25,9 @@ An optional unsigned integer argument selects the deterministic world seed:
 ```powershell
 .\build\eagergen3d.exe 12345
 ```
+
+Pass `--no-capture` to keep the system pointer free while profiling or taking screenshots.
+It can be combined with a seed in either order.
 
 On Debian-family Linux systems, the development packages are typically `libglfw3-dev`,
 `libgl1-mesa-dev`, `cmake`, and `ninja-build`.
@@ -39,7 +46,7 @@ On Debian-family Linux systems, the development packages are typically `libglfw3
 - `window.*`: GLFW lifetime, cursor capture, and allocation-free per-frame input sampling
 - `camera.*` / `math.hpp`: vectors, column-major matrices, and spectator camera
 - `noise.*`: seeded 2D and 3D Simplex noise plus normalized fBm
-- `terrain_generator.*`: heightmap population, material strata, and cave carving
+- `terrain_generator.*`: biome heightmaps, oceans, cave carving, vegetation, and ruins
 - `voxel.hpp` / `world.*`: compact chunks and radius-bounded infinite-world streaming
 - `mesher.*`: cross-chunk face culling and 3-axis greedy quad merging
 - `gl_api.*` / `renderer.*`: minimal GL loader, shaders, GPU ownership, and drawing
@@ -58,6 +65,8 @@ the 0.5 GiB total RAM + VRAM requirement, including executable, GLFW/OpenGL driv
 and hash-table overhead. If pathological geometry reaches the GPU budget, farther dirty chunks
 remain queued rather than exceeding the cap.
 
-Colors are derived in the vertex shader. Grass is green, dirt is brown, deep stone grades to
-dark gray, upward surfaces are sunlit, cave ceilings are darkened, and distance fog uses the
-procedural sky color. No texture objects are created.
+Colors are derived in the vertex shader. Every material has procedurally varied color, deep
+stone grades to dark gray, upward surfaces are sunlit, cave ceilings are darkened, snow has a
+subtle glint, and distance fog uses the sky color. Water uses a separate back-to-front pass with
+small procedural waves, Fresnel tint, specular highlights, and alpha blending. No texture
+objects are created.
