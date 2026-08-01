@@ -1,31 +1,102 @@
 #include "mesher.hpp"
 
+#include "math.hpp"
 #include "world.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
+#include <utility>
 
 namespace eager {
 namespace {
 
-struct MaskCell {
-    Block block{Block::air};
-    std::int8_t direction{};
+constexpr int fixedPointScale = 16;
+constexpr int fieldMinimumX = -2;
+constexpr int fieldMaximumX = chunkSizeX + 1;
+constexpr int fieldMinimumY = -2;
+constexpr int fieldMaximumY = chunkSizeY + 2;
+constexpr int fieldMinimumZ = -2;
+constexpr int fieldMaximumZ = chunkSizeZ + 1;
+constexpr int fieldSizeX = fieldMaximumX - fieldMinimumX + 1;
+constexpr int fieldSizeY = fieldMaximumY - fieldMinimumY + 1;
+constexpr int fieldSizeZ = fieldMaximumZ - fieldMinimumZ + 1;
+constexpr std::size_t fieldSampleCount =
+    static_cast<std::size_t>(fieldSizeX * fieldSizeY * fieldSizeZ);
 
-    constexpr bool operator==(const MaskCell&) const = default;
+constexpr std::array<std::array<int, 3>, 8> cubeCorners{{
+    {{0, 0, 0}}, {{1, 0, 0}}, {{1, 1, 0}}, {{0, 1, 0}},
+    {{0, 0, 1}}, {{1, 0, 1}}, {{1, 1, 1}}, {{0, 1, 1}},
+}};
+
+// Six tetrahedra around the 0 -> 6 body diagonal. The same split in every cell and chunk
+// guarantees that adjacent cells choose identical diagonals on their shared faces.
+constexpr std::array<std::array<int, 4>, 6> tetrahedra{{
+    {{0, 5, 1, 6}}, {{0, 1, 2, 6}}, {{0, 2, 3, 6}},
+    {{0, 3, 7, 6}}, {{0, 7, 4, 6}}, {{0, 4, 5, 6}},
+}};
+
+constexpr bool solid(Block block) { return block != Block::air && block != Block::water; }
+
+constexpr int materialPriority(Block block) {
+    switch (block) {
+    case Block::snow: return 10;
+    case Block::grass: return 9;
+    case Block::sand: return 8;
+    case Block::leaves: return 7;
+    case Block::cactus: return 6;
+    case Block::wood: return 5;
+    case Block::brick: return 4;
+    case Block::dirt: return 3;
+    case Block::stone: return 2;
+    default: return 0;
+    }
+}
+
+struct SurfaceSample {
+    Vec3 position;
+    Vec3 outwardNormal;
+    float density{};
+    Block block{Block::air};
 };
 
-constexpr bool opaque(Block block) { return block != Block::air && block != Block::water; }
+struct SurfacePoint {
+    Vec3 position;
+    Vec3 normal;
+};
 
-Vertex makeVertex(const std::array<int, 3>& position, Block block, int axis, int direction) {
-    Vertex vertex{};
-    vertex.x = static_cast<std::uint16_t>(position[0] * 16);
-    vertex.y = static_cast<std::uint16_t>(position[1] * 16);
-    vertex.z = static_cast<std::uint16_t>(position[2] * 16);
-    vertex.material = static_cast<std::uint8_t>(block);
-    auto* normal = &vertex.normalX;
-    normal[axis] = static_cast<std::int8_t>(direction * 127);
-    return vertex;
+std::int8_t quantizeNormal(float value) {
+    return static_cast<std::int8_t>(std::clamp(std::lround(value * 127.0F), -127L, 127L));
+}
+
+std::uint16_t quantizePosition(float value, float maximum) {
+    return static_cast<std::uint16_t>(
+        std::clamp(std::lround(value * static_cast<float>(fixedPointScale)), 0L,
+                   std::lround(maximum * static_cast<float>(fixedPointScale))));
+}
+
+Vertex makeVertex(const SurfacePoint& point, Block material) {
+    const Vec3 normal = normalize(point.normal);
+    return {
+        .x = quantizePosition(point.position.x, static_cast<float>(chunkSizeX + 1)),
+        .y = quantizePosition(point.position.y, static_cast<float>(chunkSizeY)),
+        .z = quantizePosition(point.position.z, static_cast<float>(chunkSizeZ + 1)),
+        .material = static_cast<std::uint8_t>(material),
+        .normalX = quantizeNormal(normal.x),
+        .normalY = quantizeNormal(normal.y),
+        .normalZ = quantizeNormal(normal.z),
+    };
+}
+
+SurfacePoint interpolate(const SurfaceSample& inside, const SurfaceSample& outside) {
+    const float denominator = inside.density - outside.density;
+    const float amount = std::abs(denominator) > 0.000001F ? inside.density / denominator : 0.5F;
+    return {
+        inside.position + (outside.position - inside.position) * amount,
+        normalize(inside.outwardNormal * (1.0F - amount) + outside.outwardNormal * amount),
+    };
 }
 
 } // namespace
@@ -37,119 +108,138 @@ ChunkMesh Mesher::build(const Chunk& chunk, const World& world) const {
 }
 
 void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh) const {
-    constexpr std::array<int, 3> dimensions{chunkSizeX, chunkSizeY, chunkSizeZ};
-    constexpr std::size_t maximumMaskSize = static_cast<std::size_t>(chunkSizeY * chunkSizeZ);
-    std::array<MaskCell, maximumMaskSize> mask{};
     mesh.opaqueVertices.clear();
     mesh.waterVertices.clear();
     mesh.capacityExceeded = false;
-    if (mesh.opaqueVertices.capacity() < 24'576) {
-        mesh.opaqueVertices.reserve(24'576);
-    }
-    if (mesh.waterVertices.capacity() < 3'072) {
-        mesh.waterVertices.reserve(3'072);
-    }
+    if (mesh.opaqueVertices.capacity() < 65'536) mesh.opaqueVertices.reserve(65'536);
+    if (mesh.waterVertices.capacity() < 3'072) mesh.waterVertices.reserve(3'072);
 
     const ChunkCoord coordinate = chunk.coordinate();
-    const std::array<int, 3> origin{coordinate.x * chunkSizeX, 0, coordinate.z * chunkSizeZ};
-    auto sample = [&](const std::array<int, 3>& local) {
-        return world.blockAt(origin[0] + local[0], local[1], origin[2] + local[2]);
+    const int originX = coordinate.x * chunkSizeX;
+    const int originZ = coordinate.z * chunkSizeZ;
+    std::array<Block, fieldSampleCount> field{};
+    auto fieldIndex = [](int x, int y, int z) {
+        return static_cast<std::size_t>(
+            (x - fieldMinimumX) + fieldSizeX *
+            ((z - fieldMinimumZ) + fieldSizeZ * (y - fieldMinimumY)));
+    };
+    for (int y = fieldMinimumY; y <= fieldMaximumY; ++y) {
+        for (int z = fieldMinimumZ; z <= fieldMaximumZ; ++z) {
+            for (int x = fieldMinimumX; x <= fieldMaximumX; ++x) {
+                field[fieldIndex(x, y, z)] = world.blockAt(originX + x, y, originZ + z);
+            }
+        }
+    }
+    auto sampleBlock = [&](int x, int y, int z) { return field[fieldIndex(x, y, z)]; };
+    auto density = [&](int x, int y, int z) { return solid(sampleBlock(x, y, z)) ? 1.0F : -1.0F; };
+    auto makeSample = [&](int x, int y, int z) {
+        const Vec3 outward{
+            density(x - 1, y, z) - density(x + 1, y, z),
+            density(x, y - 1, z) - density(x, y + 1, z),
+            density(x, y, z - 1) - density(x, y, z + 1),
+        };
+        return SurfaceSample{
+            {static_cast<float>(x) + 0.5F, static_cast<float>(y) + 0.5F,
+             static_cast<float>(z) + 0.5F},
+            normalize(outward), density(x, y, z), sampleBlock(x, y, z),
+        };
     };
 
-    for (int axis = 0; axis < 3; ++axis) {
-        const int u = (axis + 1) % 3;
-        const int v = (axis + 2) % 3;
-        std::array<int, 3> position{};
-        std::array<int, 3> step{};
-        step[axis] = 1;
+    auto emitTriangle = [&](SurfacePoint first, SurfacePoint second, SurfacePoint third, Block material) {
+        if (mesh.vertexCount() + 3 > maximumVerticesPerChunk) {
+            mesh.capacityExceeded = true;
+            return false;
+        }
+        Vec3 faceNormal = normalize(cross(second.position - first.position, third.position - first.position));
+        Vec3 desiredNormal = normalize(first.normal + second.normal + third.normal);
+        if (length(desiredNormal) <= 0.000001F) desiredNormal = faceNormal;
+        if (dot(faceNormal, desiredNormal) < 0.0F) {
+            std::swap(second, third);
+            faceNormal = faceNormal * -1.0F;
+        }
+        if (length(first.normal) <= 0.000001F) first.normal = faceNormal;
+        if (length(second.normal) <= 0.000001F) second.normal = faceNormal;
+        if (length(third.normal) <= 0.000001F) third.normal = faceNormal;
+        mesh.opaqueVertices.push_back(makeVertex(first, material));
+        mesh.opaqueVertices.push_back(makeVertex(second, material));
+        mesh.opaqueVertices.push_back(makeVertex(third, material));
+        return true;
+    };
 
-        for (position[axis] = -1; position[axis] < dimensions[axis];) {
-            std::size_t maskIndex = 0;
-            for (position[v] = 0; position[v] < dimensions[v]; ++position[v]) {
-                for (position[u] = 0; position[u] < dimensions[u]; ++position[u]) {
-                    const std::array<int, 3> next{position[0] + step[0], position[1] + step[1],
-                                                  position[2] + step[2]};
-                    const Block before = sample(position);
-                    const Block after = sample(next);
-                    MaskCell cell{};
-                    if (opaque(before) && !opaque(after) && position[axis] >= 0) {
-                        cell = {before, 1};
-                    } else if (!opaque(before) && opaque(after) && position[axis] < dimensions[axis] - 1) {
-                        cell = {after, -1};
-                    } else if (before == Block::water && after == Block::air && position[axis] >= 0) {
-                        cell = {before, 1};
-                    } else if (before == Block::air && after == Block::water &&
-                               position[axis] < dimensions[axis] - 1) {
-                        cell = {after, -1};
+    std::array<SurfaceSample, 8> samples{};
+    for (int y = -1; y < chunkSizeY; ++y) {
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                for (std::size_t corner = 0; corner < cubeCorners.size(); ++corner) {
+                    const auto offset = cubeCorners[corner];
+                    samples[corner] = makeSample(x + offset[0], y + offset[1], z + offset[2]);
+                }
+                for (const auto tetrahedron : tetrahedra) {
+                    std::array<int, 4> inside{};
+                    std::array<int, 4> outside{};
+                    int insideCount{};
+                    int outsideCount{};
+                    Block material = Block::stone;
+                    int materialScore = std::numeric_limits<int>::min();
+                    for (const int corner : tetrahedron) {
+                        if (samples[corner].density > 0.0F) {
+                            inside[insideCount++] = corner;
+                            const int score = static_cast<int>(samples[corner].position.y) * 16 +
+                                              materialPriority(samples[corner].block);
+                            if (score > materialScore) {
+                                materialScore = score;
+                                material = samples[corner].block;
+                            }
+                        } else {
+                            outside[outsideCount++] = corner;
+                        }
                     }
-                    mask[maskIndex++] = cell;
+                    if (insideCount == 0 || insideCount == 4) continue;
+                    if (insideCount == 1) {
+                        if (!emitTriangle(interpolate(samples[inside[0]], samples[outside[0]]),
+                                          interpolate(samples[inside[0]], samples[outside[1]]),
+                                          interpolate(samples[inside[0]], samples[outside[2]]), material)) return;
+                    } else if (insideCount == 3) {
+                        if (!emitTriangle(interpolate(samples[inside[0]], samples[outside[0]]),
+                                          interpolate(samples[inside[1]], samples[outside[0]]),
+                                          interpolate(samples[inside[2]], samples[outside[0]]), material)) return;
+                    } else {
+                        const SurfacePoint a = interpolate(samples[inside[0]], samples[outside[0]]);
+                        const SurfacePoint b = interpolate(samples[inside[0]], samples[outside[1]]);
+                        const SurfacePoint c = interpolate(samples[inside[1]], samples[outside[0]]);
+                        const SurfacePoint d = interpolate(samples[inside[1]], samples[outside[1]]);
+                        if (!emitTriangle(a, b, d, material) || !emitTriangle(a, d, c, material)) return;
+                    }
                 }
             }
+        }
+    }
 
-            ++position[axis];
-            maskIndex = 0;
-            for (int j = 0; j < dimensions[v]; ++j) {
-                for (int i = 0; i < dimensions[u];) {
-                    const MaskCell cell = mask[maskIndex];
-                    if (cell.direction == 0) {
-                        ++i;
-                        ++maskIndex;
-                        continue;
-                    }
-
-                    int width = 1;
-                    while (i + width < dimensions[u] && mask[maskIndex + width] == cell) {
-                        ++width;
-                    }
-                    int height = 1;
-                    bool canGrow = true;
-                    while (j + height < dimensions[v] && canGrow) {
-                        for (int k = 0; k < width; ++k) {
-                            if (!(mask[maskIndex + static_cast<std::size_t>(k + height * dimensions[u])] == cell)) {
-                                canGrow = false;
-                                break;
-                            }
-                        }
-                        if (canGrow) {
-                            ++height;
-                        }
-                    }
-
-                    if (mesh.vertexCount() + 6 > maximumVerticesPerChunk) {
-                        mesh.capacityExceeded = true;
-                        return;
-                    }
-
-                    position[u] = i;
-                    position[v] = j;
-                    std::array<int, 3> du{};
-                    std::array<int, 3> dv{};
-                    du[u] = width;
-                    dv[v] = height;
-                    const std::array<int, 3> p = position;
-                    const std::array<int, 3> pu{p[0] + du[0], p[1] + du[1], p[2] + du[2]};
-                    const std::array<int, 3> pv{p[0] + dv[0], p[1] + dv[1], p[2] + dv[2]};
-                    const std::array<int, 3> puv{pu[0] + dv[0], pu[1] + dv[1], pu[2] + dv[2]};
-
-                    auto emit = [&](const std::array<int, 3>& vertexPosition) {
-                        auto& vertices = cell.block == Block::water ? mesh.waterVertices : mesh.opaqueVertices;
-                        vertices.push_back(makeVertex(vertexPosition, cell.block, axis, cell.direction));
-                    };
-                    if (cell.direction > 0) {
-                        emit(p); emit(pu); emit(puv);
-                        emit(p); emit(puv); emit(pv);
-                    } else {
-                        emit(p); emit(pv); emit(puv);
-                        emit(p); emit(puv); emit(pu);
-                    }
-
-                    for (int dy = 0; dy < height; ++dy) {
-                        for (int dx = 0; dx < width; ++dx) {
-                            mask[maskIndex + static_cast<std::size_t>(dx + dy * dimensions[u])] = {};
-                        }
-                    }
-                    i += width;
-                    maskIndex += static_cast<std::size_t>(width);
+    const SurfacePoint upward{{}, {0.0F, 1.0F, 0.0F}};
+    auto emitWater = [&](float x, float y, float z) {
+        if (mesh.vertexCount() + 6 > maximumVerticesPerChunk) {
+            mesh.capacityExceeded = true;
+            return false;
+        }
+        const SurfacePoint p00{{x, y, z}, upward.normal};
+        const SurfacePoint p10{{x + 1.0F, y, z}, upward.normal};
+        const SurfacePoint p11{{x + 1.0F, y, z + 1.0F}, upward.normal};
+        const SurfacePoint p01{{x, y, z + 1.0F}, upward.normal};
+        mesh.waterVertices.push_back(makeVertex(p00, Block::water));
+        mesh.waterVertices.push_back(makeVertex(p11, Block::water));
+        mesh.waterVertices.push_back(makeVertex(p10, Block::water));
+        mesh.waterVertices.push_back(makeVertex(p00, Block::water));
+        mesh.waterVertices.push_back(makeVertex(p01, Block::water));
+        mesh.waterVertices.push_back(makeVertex(p11, Block::water));
+        return true;
+    };
+    for (int y = 0; y < chunkSizeY; ++y) {
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                if (chunk.get(x, y, z) == Block::water &&
+                    (y == chunkSizeY - 1 || chunk.get(x, y + 1, z) != Block::water) &&
+                    !emitWater(static_cast<float>(x), static_cast<float>(y + 1), static_cast<float>(z))) {
+                    return;
                 }
             }
         }

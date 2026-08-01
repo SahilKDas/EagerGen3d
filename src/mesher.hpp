@@ -19,6 +19,8 @@ struct Vertex {
     std::int8_t normalX{};
     std::int8_t normalY{};
     std::int8_t normalZ{};
+
+    constexpr bool operator==(const Vertex&) const = default;
 };
 #pragma pack(pop)
 

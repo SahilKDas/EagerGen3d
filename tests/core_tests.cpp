@@ -272,14 +272,25 @@ int main() {
     }
     const ChunkMesh solidMesh = Mesher{}.build(*solidChunk, meshWorld);
     assert(!solidMesh.capacityExceeded);
-    assert(solidMesh.triangleCount() == 12);
-    assert(solidMesh.opaqueVertices.size() == 36);
+    assert(solidMesh.triangleCount() > 12);
+    assert(solidMesh.opaqueVertices.size() % 3 == 0);
     assert(solidMesh.waterVertices.empty());
     bool foundMaximumHeightVertex = false;
+    bool foundFractionalVertex = false;
+    bool foundSlopedNormal = false;
     for (const Vertex& vertex : solidMesh.opaqueVertices) {
         foundMaximumHeightVertex = foundMaximumHeightVertex || vertex.y == chunkSizeY * 16;
+        foundFractionalVertex = foundFractionalVertex || vertex.x % 16 != 0 || vertex.y % 16 != 0 ||
+                                vertex.z % 16 != 0;
+        const int nonzeroNormalComponents = (vertex.normalX != 0) + (vertex.normalY != 0) +
+                                            (vertex.normalZ != 0);
+        foundSlopedNormal = foundSlopedNormal || nonzeroNormalComponents >= 2;
     }
     assert(foundMaximumHeightVertex);
+    assert(foundFractionalVertex);
+    assert(foundSlopedNormal);
+    const ChunkMesh repeatedSolidMesh = Mesher{}.build(*solidChunk, meshWorld);
+    assert(repeatedSolidMesh.opaqueVertices == solidMesh.opaqueVertices);
 
     for (int y = 0; y < chunkSizeY; ++y) {
         for (int z = 0; z < chunkSizeZ; ++z) {
@@ -291,6 +302,7 @@ int main() {
     solidChunk->set(8, 40, 8, Block::water);
     const ChunkMesh waterMesh = Mesher{}.build(*solidChunk, meshWorld);
     assert(waterMesh.opaqueVertices.empty());
-    assert(waterMesh.waterVertices.size() == 36);
+    assert(waterMesh.waterVertices.size() == 6);
+    assert(waterMesh.triangleCount() == 2);
     return 0;
 }
