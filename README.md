@@ -7,7 +7,9 @@ It contains no textures, models, fonts, or other external assets.
 
 The world includes plains, forests, deserts, tundra, and extreme alpine ranges; animated
 oceans and beaches; procedural broadleaf trees and cacti; and deterministic ruined stone
-compounds that remain continuous across chunk borders.
+compounds that remain continuous across chunk borders. Seam-safe drainage erosion cuts gullies
+and river-like channels into the surface. Below ground, connected deep chambers and worm
+tunnels open through sparse sinkholes into limestone, lush, crystal, and volcanic cave biomes.
 
 ## Build
 
@@ -72,7 +74,8 @@ Weather is visual and never mutates the voxel data.
 - `command_console.*`: fixed command/history buffers and slash-command parsing
 - `camera.*` / `math.hpp`: vectors, column-major matrices, and spectator camera
 - `noise.*`: seeded 2D and 3D Simplex noise plus normalized fBm
-- `terrain_generator.*`: biome heightmaps, oceans, cave carving, vegetation, and ruins
+- `terrain_generator.*`: biome heightmaps, analytical drainage erosion, deep cave topology,
+  cave biomes and entrances, oceans, vegetation, and ruins
 - `voxel.hpp` / `world.*`: compact chunks and radius-bounded infinite-world streaming
 - `mesher.*`: cross-chunk marching-tetrahedra surfaces near the camera, 2-block triangular
   heightfield LOD in the distance, smooth normals, and flat translucent water
@@ -97,7 +100,9 @@ Chunks within six chunks of the camera use full marching tetrahedra, including c
 overhangs, trees, and structures. More distant chunks use cached 9 x 9 sample lattices and
 128 triangles per terrain chunk. Both LODs meet at the same chunk-edge sample positions. Baked
 vegetation and structures inherit chunk frustum culling; no independent entity allocation or
-draw loop is required.
+draw loop is required. Cave triangles occupy a separate range inside each chunk allocation:
+the renderer draws the nearest ring above ground and expands to a three-chunk radius underground,
+avoiding hidden chamber vertex work without delaying cave transitions or allocating new buffers.
 
 Weather uses at most 4,096 rain streaks or 3,072 snowflakes. Both frames share one 0.75 MiB
 persistently mapped effects buffer for precipitation and procedural text. Swapchain image count
@@ -105,9 +110,10 @@ is capped at three where surface requirements permit, depth is single-sample, an
 On the Windows/NVIDIA validation machine, the radius-20 Release acceptance run measured 267.4
 MiB process working set and 184.75 MiB dedicated GPU memory, totaling 452.15 MiB. The driver's
 shared-GPU counter is system RAM already represented by the working set and is not counted a
-second time. Settled geometry measured below 50 MiB inside the fixed arena. Radius 20 is the
-accepted maximum; farther dirty chunks remain queued if pathological geometry reaches the
-mesh-arena cap.
+second time. A cave-heavy radius-4 scene measured 42.9 MiB of resident geometry; distant cave
+draws are culled and the radius-20 allocation remains hard-limited by the 128 MiB arena. Radius
+20 is the accepted maximum; farther dirty chunks remain queued if pathological geometry reaches
+the mesh-arena cap.
 
 Colors are derived in the vertex shader. Every material has procedurally varied color, deep
 stone grades to dark gray, upward surfaces are sunlit, cave ceilings are darkened, snow has a
