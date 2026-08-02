@@ -28,10 +28,13 @@ static_assert(sizeof(Vertex) == 10, "fixed-point surface vertices must remain 10
 
 struct ChunkMesh {
     std::vector<Vertex> opaqueVertices;
+    std::vector<Vertex> caveVertices;
     std::vector<Vertex> waterVertices;
     bool capacityExceeded{};
 
-    [[nodiscard]] std::size_t vertexCount() const { return opaqueVertices.size() + waterVertices.size(); }
+    [[nodiscard]] std::size_t vertexCount() const {
+        return opaqueVertices.size() + caveVertices.size() + waterVertices.size();
+    }
     [[nodiscard]] std::size_t bytes() const { return vertexCount() * sizeof(Vertex); }
     [[nodiscard]] std::size_t triangleCount() const { return vertexCount() / 3; }
 };

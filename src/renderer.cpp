@@ -899,8 +899,10 @@ void Renderer::erase(ChunkCoord coordinate) {
 
 bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh, MeshDetail detail) {
     const std::size_t opaqueBytes = mesh.opaqueVertices.size() * sizeof(Vertex);
+    const std::size_t caveBytes = mesh.caveVertices.size() * sizeof(Vertex);
     const std::size_t waterBytes = mesh.waterVertices.size() * sizeof(Vertex);
-    const std::size_t waterRelativeOffset = alignUp(opaqueBytes, 4);
+    const std::size_t caveRelativeOffset = alignUp(opaqueBytes, 4);
+    const std::size_t waterRelativeOffset = alignUp(caveRelativeOffset + caveBytes, 4);
     const std::size_t totalBytes = waterRelativeOffset + waterBytes;
     if (totalBytes == 0) {
         erase(coordinate);
@@ -913,13 +915,16 @@ bool Renderer::stageMesh(ChunkCoord coordinate, const ChunkMesh& mesh, MeshDetai
 
     auto* destination = static_cast<std::byte*>(stagingBuffer_.mapped) + stagingWriteOffset_;
     if (opaqueBytes != 0) std::memcpy(destination, mesh.opaqueVertices.data(), opaqueBytes);
+    if (caveBytes != 0) std::memcpy(destination + caveRelativeOffset, mesh.caveVertices.data(), caveBytes);
     if (waterBytes != 0) std::memcpy(destination + waterRelativeOffset, mesh.waterVertices.data(), waterBytes);
     erase(coordinate);
     const GpuMesh gpuMesh{
         .allocation = *allocation,
         .opaqueOffset = static_cast<VkDeviceSize>(allocation->offset),
+        .caveOffset = static_cast<VkDeviceSize>(allocation->offset + caveRelativeOffset),
         .waterOffset = static_cast<VkDeviceSize>(allocation->offset + waterRelativeOffset),
         .opaqueVertexCount = static_cast<std::uint32_t>(mesh.opaqueVertices.size()),
+        .caveVertexCount = static_cast<std::uint32_t>(mesh.caveVertices.size()),
         .waterVertexCount = static_cast<std::uint32_t>(mesh.waterVertices.size()),
         .detail = detail,
     };
@@ -1247,6 +1252,28 @@ void Renderer::render(const World& world, const Camera& camera, const WeatherRen
                            0, sizeof(terrainPush), &terrainPush);
         vkCmdBindVertexBuffers(frame.commandBuffer, 0, 1, &meshBuffer_.handle, &mesh.opaqueOffset);
         vkCmdDraw(frame.commandBuffer, mesh.opaqueVertexCount, 1, 0, 0);
+        ++visibilityStats_.drawCalls;
+    }
+
+    const int cameraWorldX = static_cast<int>(std::floor(camera.position().x));
+    const int cameraWorldZ = static_cast<int>(std::floor(camera.position().z));
+    const ChunkCoord cameraChunk{floorDivide(cameraWorldX, chunkSizeX),
+                                 floorDivide(cameraWorldZ, chunkSizeZ)};
+    const bool cameraUnderground = camera.position().y <=
+                                   static_cast<float>(world.surfaceHeightAt(cameraWorldX, cameraWorldZ) + 2);
+    const int caveDrawRadius = cameraUnderground ? 3 : 1;
+    for (const ChunkCoord coordinate : visibleDrawOrder_) {
+        const int chunkDistance = std::max(std::abs(coordinate.x - cameraChunk.x),
+                                           std::abs(coordinate.z - cameraChunk.z));
+        const GpuMesh& mesh = meshes_.at(coordinate);
+        if (mesh.caveVertexCount == 0 || chunkDistance > caveDrawRadius) continue;
+        terrainPush.originAndFog[0] = static_cast<float>(coordinate.x * chunkSizeX);
+        terrainPush.originAndFog[1] = static_cast<float>(coordinate.z * chunkSizeZ);
+        vkCmdPushConstants(frame.commandBuffer, terrainPipelineLayout_,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(terrainPush), &terrainPush);
+        vkCmdBindVertexBuffers(frame.commandBuffer, 0, 1, &meshBuffer_.handle, &mesh.caveOffset);
+        vkCmdDraw(frame.commandBuffer, mesh.caveVertexCount, 1, 0, 0);
         ++visibilityStats_.drawCalls;
     }
 

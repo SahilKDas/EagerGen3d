@@ -84,8 +84,10 @@ private:
     struct GpuMesh {
         ArenaAllocation allocation;
         VkDeviceSize opaqueOffset{};
+        VkDeviceSize caveOffset{};
         VkDeviceSize waterOffset{};
         std::uint32_t opaqueVertexCount{};
+        std::uint32_t caveVertexCount{};
         std::uint32_t waterVertexCount{};
         MeshDetail detail{MeshDetail::fullSurface};
 

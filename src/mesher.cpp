@@ -40,6 +40,11 @@ constexpr std::array<std::array<int, 4>, 6> tetrahedra{{
 
 constexpr bool solid(Block block) { return block != Block::air && block != Block::water; }
 
+constexpr bool caveMaterial(Block block) {
+    return block == Block::limestone || block == Block::caveMoss ||
+           block == Block::crystal || block == Block::basalt;
+}
+
 constexpr int materialPriority(Block block) {
     switch (block) {
     case Block::snow: return 10;
@@ -155,9 +160,11 @@ ChunkMesh Mesher::build(const Chunk& chunk, const World& world, MeshDetail detai
 
 void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, MeshDetail detail) const {
     mesh.opaqueVertices.clear();
+    mesh.caveVertices.clear();
     mesh.waterVertices.clear();
     mesh.capacityExceeded = false;
-    if (mesh.opaqueVertices.capacity() < 65'536) mesh.opaqueVertices.reserve(65'536);
+    if (mesh.opaqueVertices.capacity() < 32'768) mesh.opaqueVertices.reserve(32'768);
+    if (mesh.caveVertices.capacity() < 65'536) mesh.caveVertices.reserve(65'536);
     if (mesh.waterVertices.capacity() < 3'072) mesh.waterVertices.reserve(3'072);
 
     const ChunkCoord coordinate = chunk.coordinate();
@@ -269,13 +276,15 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
                         }
                     }
                     if (insideCount == 0 || insideCount == 4) continue;
+                    std::vector<Vertex>& vertices = caveMaterial(material)
+                                                        ? mesh.caveVertices : mesh.opaqueVertices;
                     if (insideCount == 1) {
-                        if (!appendTriangle(mesh, mesh.opaqueVertices,
+                        if (!appendTriangle(mesh, vertices,
                                             interpolate(samples[inside[0]], samples[outside[0]]),
                                             interpolate(samples[inside[0]], samples[outside[1]]),
                                             interpolate(samples[inside[0]], samples[outside[2]]), material)) return;
                     } else if (insideCount == 3) {
-                        if (!appendTriangle(mesh, mesh.opaqueVertices,
+                        if (!appendTriangle(mesh, vertices,
                                             interpolate(samples[inside[0]], samples[outside[0]]),
                                             interpolate(samples[inside[1]], samples[outside[0]]),
                                             interpolate(samples[inside[2]], samples[outside[0]]), material)) return;
@@ -284,8 +293,8 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
                         const SurfacePoint b = interpolate(samples[inside[0]], samples[outside[1]]);
                         const SurfacePoint c = interpolate(samples[inside[1]], samples[outside[0]]);
                         const SurfacePoint d = interpolate(samples[inside[1]], samples[outside[1]]);
-                        if (!appendTriangle(mesh, mesh.opaqueVertices, a, b, d, material) ||
-                            !appendTriangle(mesh, mesh.opaqueVertices, a, d, c, material)) return;
+                        if (!appendTriangle(mesh, vertices, a, b, d, material) ||
+                            !appendTriangle(mesh, vertices, a, d, c, material)) return;
                     }
                 }
             }

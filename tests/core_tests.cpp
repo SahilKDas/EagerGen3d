@@ -312,6 +312,8 @@ int main() {
     assert(world.surfaceHeightAt(0, 0) == generator.surfaceHeight(0, 0));
     assert(world.biomeAt(0, 0) == generator.biomeAt(0, 0));
     assert(world.caveBiomeAt(0, 24, 0) == generator.caveBiomeAt(0, 24, 0));
+    const ChunkMesh generatedCaveMesh = Mesher{}.build(*world.findChunk({0, 0}), world);
+    assert(!generatedCaveMesh.caveVertices.empty());
 
     world.update({static_cast<float>(chunkSizeX * 10), 70.0F, 0.0F}, 100);
     assert(world.chunks().size() == 25);
@@ -340,6 +342,7 @@ int main() {
     assert(!solidMesh.capacityExceeded);
     assert(solidMesh.triangleCount() > 12);
     assert(solidMesh.opaqueVertices.size() % 3 == 0);
+    assert(solidMesh.caveVertices.empty());
     assert(solidMesh.waterVertices.empty());
     bool foundMaximumHeightVertex = false;
     bool foundFractionalVertex = false;
@@ -364,6 +367,7 @@ int main() {
                                      static_cast<std::size_t>(chunkSizeZ / Mesher::distantCellSize);
     assert(distantMesh.opaqueVertices.size() == distantCells * 6);
     assert(distantMesh.waterVertices.empty());
+    assert(distantMesh.caveVertices.empty());
     assert(distantMesh.opaqueVertices.front().x % 16 == 8);
 
     for (int y = 0; y < chunkSizeY; ++y) {
@@ -376,6 +380,7 @@ int main() {
     solidChunk->set(8, 40, 8, Block::water);
     const ChunkMesh waterMesh = Mesher{}.build(*solidChunk, meshWorld);
     assert(waterMesh.opaqueVertices.empty());
+    assert(waterMesh.caveVertices.empty());
     assert(waterMesh.waterVertices.size() == 6);
     assert(waterMesh.triangleCount() == 2);
     return 0;

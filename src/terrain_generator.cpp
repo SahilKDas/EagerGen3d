@@ -159,12 +159,12 @@ bool TerrainGenerator::shouldCarveCave(int worldX, int y, int worldZ, int height
     const float deep = noise_.fbm3D(fx * 0.011F + 37.0F, fy * 0.016F - 11.0F,
                                     fz * 0.011F + 73.0F, 2, 2.1F, 0.54F);
     const float depthBand = std::clamp(1.0F - std::abs(fy - 42.0F) / 48.0F, 0.0F, 1.0F);
-    const bool deepChamber = y < 94 && deep > 0.42F - depthBand * 0.13F;
+    const bool deepChamber = y < 94 && deep > 0.48F - depthBand * 0.10F;
 
     // Intersections of two nearly-zero fields behave like long worm tunnels and link the
     // chamber systems without allocating or tracing explicit splines.
-    const bool deepTunnel = y < 132 && std::abs(broad + deep * 0.24F) < 0.065F &&
-                            std::abs(detail - deep * 0.31F) < 0.15F;
+    const bool deepTunnel = y < 132 && std::abs(broad + deep * 0.24F) < 0.050F &&
+                            std::abs(detail - deep * 0.31F) < 0.12F;
     return chamber || deepChamber || deepTunnel;
 }
 
