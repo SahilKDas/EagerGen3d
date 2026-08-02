@@ -172,6 +172,38 @@ int main() {
     // This deterministic region must contain a carved cave, guarding the carving path.
     assert(airBelowSurface > 0);
 
+    int openingX = 0;
+    int openingZ = 0;
+    int openingDepth = 0;
+    for (int z = -320; z <= 320 && openingDepth == 0; ++z) {
+        for (int x = -320; x <= 320; ++x) {
+            const int candidateDepth = generator.caveOpeningDepthAt(x, z);
+            if (candidateDepth > openingDepth && generator.surfaceHeight(x, z) > TerrainGenerator::seaLevel + 4) {
+                openingX = x;
+                openingZ = z;
+                openingDepth = candidateDepth;
+            }
+        }
+    }
+    assert(openingDepth >= 24);
+    Chunk openingChunk({floorDivide(openingX, chunkSizeX), floorDivide(openingZ, chunkSizeZ)});
+    generator.populate(openingChunk);
+    const int openingSurface = generator.surfaceHeight(openingX, openingZ);
+    const int openingLocalX = positiveModulo(openingX, chunkSizeX);
+    const int openingLocalZ = positiveModulo(openingZ, chunkSizeZ);
+    assert(openingChunk.get(openingLocalX, openingSurface, openingLocalZ) == Block::air);
+    assert(openingChunk.get(openingLocalX, openingSurface - openingDepth / 2, openingLocalZ) == Block::air);
+
+    std::size_t deepCaveAir = 0;
+    for (int y = 4; y < 48; ++y) {
+        for (int z = 0; z < chunkSizeZ; ++z) {
+            for (int x = 0; x < chunkSizeX; ++x) {
+                deepCaveAir += chunk.get(x, y, z) == Block::air;
+            }
+        }
+    }
+    assert(deepCaveAir > 0);
+
     bool foundBiome[5]{};
     for (int z = -1200; z <= 1200; z += 80) {
         for (int x = -1200; x <= 1200; x += 80) {

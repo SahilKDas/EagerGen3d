@@ -77,6 +77,60 @@ std::uint32_t TerrainGenerator::hash2D(int worldX, int worldZ, std::uint32_t sal
     return static_cast<std::uint32_t>(value ^ (value >> 31U));
 }
 
+int TerrainGenerator::caveOpeningDepthAt(int worldX, int worldZ) const {
+    constexpr int cellSize = 80;
+    int deepest{};
+    const int centerCellX = floorDivide(worldX, cellSize);
+    const int centerCellZ = floorDivide(worldZ, cellSize);
+    for (int cellZ = centerCellZ - 1; cellZ <= centerCellZ + 1; ++cellZ) {
+        for (int cellX = centerCellX - 1; cellX <= centerCellX + 1; ++cellX) {
+            if (hash2D(cellX, cellZ, 0xC4A7EU) % 100U >= 58U) continue;
+            const int anchorX = cellX * cellSize + 10 +
+                                static_cast<int>(hash2D(cellX, cellZ, 0xE171U) % 60U);
+            const int anchorZ = cellZ * cellSize + 10 +
+                                static_cast<int>(hash2D(cellX, cellZ, 0xE172U) % 60U);
+            const int radius = 3 + static_cast<int>(hash2D(cellX, cellZ, 0xE173U) % 4U);
+            const int dx = worldX - anchorX;
+            const int dz = worldZ - anchorZ;
+            const int distanceSquared = dx * dx + dz * dz;
+            if (distanceSquared > radius * radius) continue;
+            const int radialDistance = static_cast<int>(std::sqrt(static_cast<float>(distanceSquared)));
+            const int centerDepth = 30 + static_cast<int>(hash2D(cellX, cellZ, 0xE174U) % 19U);
+            deepest = std::max(deepest, centerDepth - radialDistance * 3);
+        }
+    }
+    return deepest;
+}
+
+bool TerrainGenerator::shouldCarveCave(int worldX, int y, int worldZ, int height,
+                                       int openingDepth) const {
+    if (y <= 3 || y > height) return false;
+    if (openingDepth > 0 && height > seaLevel + 4 && y >= height - openingDepth) return true;
+    if (y >= std::min(height - 3, 190)) return false;
+
+    const float fx = static_cast<float>(worldX);
+    const float fy = static_cast<float>(y);
+    const float fz = static_cast<float>(worldZ);
+    const float broad = noise_.fbm3D(fx * 0.030F, fy * 0.038F, fz * 0.030F, 3);
+    const float detail = noise_.sample3D(fx * 0.075F, fy * 0.065F, fz * 0.075F);
+    const float caveField = broad * 0.78F + detail * 0.22F;
+    const float depthBias = y < 12 ? 0.08F : 0.0F;
+    const bool chamber = caveField > 0.46F + depthBias;
+
+    // A much lower-frequency field produces large chambers near the bottom of the world.
+    // A vertical bias keeps them away from bedrock while retaining tall silhouettes.
+    const float deep = noise_.fbm3D(fx * 0.011F + 37.0F, fy * 0.016F - 11.0F,
+                                    fz * 0.011F + 73.0F, 2, 2.1F, 0.54F);
+    const float depthBand = std::clamp(1.0F - std::abs(fy - 42.0F) / 48.0F, 0.0F, 1.0F);
+    const bool deepChamber = y < 94 && deep > 0.42F - depthBand * 0.13F;
+
+    // Intersections of two nearly-zero fields behave like long worm tunnels and link the
+    // chamber systems without allocating or tracing explicit splines.
+    const bool deepTunnel = y < 132 && std::abs(broad + deep * 0.24F) < 0.065F &&
+                            std::abs(detail - deep * 0.31F) < 0.15F;
+    return chamber || deepChamber || deepTunnel;
+}
+
 Block TerrainGenerator::surfaceMaterial(Biome biome, int height, int slope) const {
     if (height >= 145) {
         return slope >= 7 ? Block::stone : Block::snow;
@@ -129,6 +183,7 @@ void TerrainGenerator::populate(Chunk& chunk) const {
         for (int x = 0; x < chunkSizeX; ++x) {
             const int worldX = coordinate.x * chunkSizeX + x;
             const int height = heightGrid[heightIndex(x, z)];
+            const int openingDepth = caveOpeningDepthAt(worldX, worldZ);
             const int slope = std::max({std::abs(height - heightGrid[heightIndex(x - 1, z)]),
                                         std::abs(height - heightGrid[heightIndex(x + 1, z)]),
                                         std::abs(height - heightGrid[heightIndex(x, z - 1)]),
@@ -145,20 +200,7 @@ void TerrainGenerator::populate(Chunk& chunk) const {
                                                   : Block::dirt;
                 }
 
-                // A broad low-frequency field creates connected chambers; a second field
-                // breaks their walls into irregular passages. Keep the floor and soil sealed.
-                if (y > 3 && y < std::min(height - 4, 170)) {
-                    const float fx = static_cast<float>(worldX);
-                    const float fy = static_cast<float>(y);
-                    const float fz = static_cast<float>(worldZ);
-                    const float broad = noise_.fbm3D(fx * 0.030F, fy * 0.038F, fz * 0.030F, 3);
-                    const float detail = noise_.sample3D(fx * 0.075F, fy * 0.065F, fz * 0.075F);
-                    const float caveField = broad * 0.78F + detail * 0.22F;
-                    const float depthBias = y < 12 ? 0.08F : 0.0F;
-                    if (caveField > 0.46F + depthBias) {
-                        block = Block::air;
-                    }
-                }
+                if (shouldCarveCave(worldX, y, worldZ, height, openingDepth)) block = Block::air;
                 chunk.set(x, y, z, block);
             }
             for (int y = height + 1; y <= seaLevel; ++y) {
@@ -179,7 +221,7 @@ void TerrainGenerator::placeVegetation(Chunk& chunk) const {
         for (int anchorX = minimumX - 2; anchorX < minimumX + chunkSizeX + 2; ++anchorX) {
             const Biome biome = biomeAt(anchorX, anchorZ);
             const int ground = surfaceHeight(anchorX, anchorZ);
-            if (ground <= seaLevel + 1) {
+            if (ground <= seaLevel + 1 || caveOpeningDepthAt(anchorX, anchorZ) > 0) {
                 continue;
             }
             const std::uint32_t placement = hash2D(anchorX, anchorZ, 0xA11CEU) % 1000U;
@@ -248,6 +290,7 @@ void TerrainGenerator::placeStructures(Chunk& chunk) const {
             if (biomeAt(anchorX, anchorZ) == Biome::alpine) {
                 continue;
             }
+            if (caveOpeningDepthAt(anchorX, anchorZ) > 0) continue;
             std::array<int, 5> heights{
                 surfaceHeight(anchorX, anchorZ), surfaceHeight(anchorX - radius, anchorZ - radius),
                 surfaceHeight(anchorX + radius, anchorZ - radius),
