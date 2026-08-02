@@ -100,9 +100,9 @@ Chunks within six chunks of the camera use full marching tetrahedra, including c
 overhangs, trees, and structures. More distant chunks use cached 9 x 9 sample lattices and
 128 triangles per terrain chunk. Both LODs meet at the same chunk-edge sample positions. Baked
 vegetation and structures inherit chunk frustum culling; no independent entity allocation or
-draw loop is required. Cave triangles occupy a separate range inside each chunk allocation:
-the renderer draws the nearest ring above ground and expands to a three-chunk radius underground,
-avoiding hidden chamber vertex work without delaying cave transitions or allocating new buffers.
+draw loop is required. Cave triangles occupy a separate range inside each chunk allocation but
+are submitted for every visible chunk, preserving a watertight surface across cave and chunk
+boundaries. Chunk distance and six-plane frustum culling still reject fully invisible ranges.
 
 Weather uses at most 4,096 rain streaks or 3,072 snowflakes. Both frames share one 0.75 MiB
 persistently mapped effects buffer for precipitation and procedural text. Swapchain image count
@@ -110,8 +110,8 @@ is capped at three where surface requirements permit, depth is single-sample, an
 On the Windows/NVIDIA validation machine, the radius-20 Release acceptance run measured 267.4
 MiB process working set and 184.75 MiB dedicated GPU memory, totaling 452.15 MiB. The driver's
 shared-GPU counter is system RAM already represented by the working set and is not counted a
-second time. A cave-heavy radius-4 scene measured 42.9 MiB of resident geometry; distant cave
-draws are culled and the radius-20 allocation remains hard-limited by the 128 MiB arena. Radius
+second time. A cave-heavy radius-4 scene measured 42.9 MiB of resident geometry; the radius-20
+allocation remains hard-limited by the 128 MiB arena. Radius
 20 is the accepted maximum; farther dirty chunks remain queued if pathological geometry reaches
 the mesh-arena cap.
 

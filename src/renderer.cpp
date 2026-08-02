@@ -1255,18 +1255,9 @@ void Renderer::render(const World& world, const Camera& camera, const WeatherRen
         ++visibilityStats_.drawCalls;
     }
 
-    const int cameraWorldX = static_cast<int>(std::floor(camera.position().x));
-    const int cameraWorldZ = static_cast<int>(std::floor(camera.position().z));
-    const ChunkCoord cameraChunk{floorDivide(cameraWorldX, chunkSizeX),
-                                 floorDivide(cameraWorldZ, chunkSizeZ)};
-    const bool cameraUnderground = camera.position().y <=
-                                   static_cast<float>(world.surfaceHeightAt(cameraWorldX, cameraWorldZ) + 2);
-    const int caveDrawRadius = cameraUnderground ? 3 : 1;
     for (const ChunkCoord coordinate : visibleDrawOrder_) {
-        const int chunkDistance = std::max(std::abs(coordinate.x - cameraChunk.x),
-                                           std::abs(coordinate.z - cameraChunk.z));
         const GpuMesh& mesh = meshes_.at(coordinate);
-        if (mesh.caveVertexCount == 0 || chunkDistance > caveDrawRadius) continue;
+        if (mesh.caveVertexCount == 0) continue;
         terrainPush.originAndFog[0] = static_cast<float>(coordinate.x * chunkSizeX);
         terrainPush.originAndFog[1] = static_cast<float>(coordinate.z * chunkSizeZ);
         vkCmdPushConstants(frame.commandBuffer, terrainPipelineLayout_,
