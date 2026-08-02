@@ -96,7 +96,7 @@ material, and a signed normal. The renderer owns one hard-capped 128 MiB device-
 allocations. The mesher enforces a 300,000-vertex (2.86 MiB) per-build cap and reuses one CPU
 scratch mesh.
 
-Chunks within six chunks of the camera use full marching tetrahedra, including cave mouths,
+Chunks within three chunks of the camera use full marching tetrahedra, including cave mouths,
 overhangs, trees, and structures. More distant chunks use cached 9 x 9 sample lattices and
 128 triangles per terrain chunk. Both LODs meet at the same chunk-edge sample positions. Baked
 vegetation and structures inherit chunk frustum culling; no independent entity allocation or

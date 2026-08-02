@@ -28,6 +28,7 @@ enum class Block : std::uint8_t {
     caveMoss = 12,
     crystal = 13,
     basalt = 14,
+    terrainBlend = 15,
 };
 
 struct ChunkCoord {

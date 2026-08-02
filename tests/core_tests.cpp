@@ -12,6 +12,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -400,10 +401,23 @@ int main() {
     assert(!distantMesh.capacityExceeded);
     const std::size_t distantCells = static_cast<std::size_t>(chunkSizeX / Mesher::distantCellSize) *
                                      static_cast<std::size_t>(chunkSizeZ / Mesher::distantCellSize);
-    assert(distantMesh.opaqueVertices.size() == distantCells * 6);
+    const std::size_t skirtSegments = static_cast<std::size_t>(
+        (chunkSizeX / Mesher::distantCellSize + chunkSizeZ / Mesher::distantCellSize) * 2);
+    assert(distantMesh.opaqueVertices.size() == (distantCells + skirtSegments) * 6);
     assert(distantMesh.waterVertices.empty());
     assert(distantMesh.caveVertices.empty());
     assert(distantMesh.opaqueVertices.front().x % 16 == 8);
+    for (const Vertex& vertex : distantMesh.opaqueVertices) {
+        assert(vertex.material == static_cast<std::uint8_t>(Block::terrainBlend));
+    }
+    std::uint16_t minimumBoundaryY = std::numeric_limits<std::uint16_t>::max();
+    std::uint16_t maximumBoundaryY = 0;
+    for (const Vertex& vertex : distantMesh.opaqueVertices) {
+        if (vertex.x != 8) continue;
+        minimumBoundaryY = std::min(minimumBoundaryY, vertex.y);
+        maximumBoundaryY = std::max(maximumBoundaryY, vertex.y);
+    }
+    assert(maximumBoundaryY - minimumBoundaryY >= 8 * 16);
 
     for (int y = 0; y < chunkSizeY; ++y) {
         for (int z = 0; z < chunkSizeZ; ++z) {

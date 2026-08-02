@@ -183,13 +183,11 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
             const float right = world.surfaceHeightValueAt(worldX + 1, worldZ);
             const float back = world.surfaceHeightValueAt(worldX, worldZ - 1);
             const float front = world.surfaceHeightValueAt(worldX, worldZ + 1);
-            Block material = world.blockAt(worldX, world.surfaceHeightAt(worldX, worldZ), worldZ);
-            if (!solid(material)) material = Block::stone;
             return std::pair{
                 SurfacePoint{{static_cast<float>(x) + 0.5F, height + 1.0F,
                               static_cast<float>(z) + 0.5F},
                              normalize({left - right, 2.0F, back - front})},
-                material,
+                Block::terrainBlend,
             };
         };
         for (int pointZ = 0; pointZ < pointCountZ; ++pointZ) {
@@ -214,6 +212,28 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
                 if (!appendTriangle(mesh, mesh.opaqueVertices, p00, p11, p10, m11) ||
                     !appendTriangle(mesh, mesh.opaqueVertices, p00, p01, p11, m00)) return;
             }
+        }
+        constexpr float skirtDepth = 8.0F;
+        auto appendSkirt = [&](const auto& first, const auto& second, Vec3 outward) {
+            SurfacePoint topFirst = first.first;
+            SurfacePoint topSecond = second.first;
+            topFirst.normal = topSecond.normal = outward;
+            SurfacePoint bottomFirst = topFirst;
+            SurfacePoint bottomSecond = topSecond;
+            bottomFirst.position.y = std::max(0.0F, bottomFirst.position.y - skirtDepth);
+            bottomSecond.position.y = std::max(0.0F, bottomSecond.position.y - skirtDepth);
+            return appendTriangle(mesh, mesh.opaqueVertices, topFirst, bottomSecond, topSecond, first.second) &&
+                   appendTriangle(mesh, mesh.opaqueVertices, topFirst, bottomFirst, bottomSecond, first.second);
+        };
+        for (int index = 0; index + 1 < pointCountZ; ++index) {
+            if (!appendSkirt(point(0, index), point(0, index + 1), {-1.0F, 0.0F, 0.0F}) ||
+                !appendSkirt(point(pointCountX - 1, index + 1), point(pointCountX - 1, index),
+                             {1.0F, 0.0F, 0.0F})) return;
+        }
+        for (int index = 0; index + 1 < pointCountX; ++index) {
+            if (!appendSkirt(point(index + 1, 0), point(index, 0), {0.0F, 0.0F, -1.0F}) ||
+                !appendSkirt(point(index, pointCountZ - 1), point(index + 1, pointCountZ - 1),
+                             {0.0F, 0.0F, 1.0F})) return;
         }
         appendWaterSurface(chunk, mesh);
         return;

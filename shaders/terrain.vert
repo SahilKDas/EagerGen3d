@@ -46,9 +46,13 @@ void main() {
     } else if (material == 4u) {
         color = mix(vec3(0.035, 0.22, 0.37), vec3(0.08, 0.42, 0.62), variation);
     } else if (material == 5u) {
-        color = mix(vec3(0.68, 0.55, 0.30), vec3(0.88, 0.75, 0.45), variation);
+        vec3 sandColor = mix(vec3(0.68, 0.55, 0.30), vec3(0.88, 0.75, 0.45), variation);
+        vec3 cliffColor = mix(vec3(0.23, 0.22, 0.20), vec3(0.43, 0.38, 0.29), heightFactor);
+        color = mix(cliffColor, sandColor, smoothstep(0.36, 0.72, normal.y));
     } else if (material == 6u) {
-        color = mix(vec3(0.69, 0.78, 0.82), vec3(0.94, 0.97, 0.98), normal.y * 0.5 + 0.5);
+        vec3 snowColor = mix(vec3(0.69, 0.78, 0.82), vec3(0.94, 0.97, 0.98), normal.y * 0.5 + 0.5);
+        vec3 snowCliff = mix(vec3(0.29, 0.31, 0.33), vec3(0.55, 0.57, 0.58), heightFactor);
+        color = mix(snowCliff, snowColor, smoothstep(0.32, 0.68, normal.y));
     } else if (material == 7u) {
         color = normal.y > 0.5 ? vec3(0.44, 0.29, 0.12) : vec3(0.31, 0.18, 0.07);
     } else if (material == 8u) {
@@ -63,6 +67,18 @@ void main() {
         color = mix(vec3(0.18, 0.22, 0.52), vec3(0.42, 0.68, 0.90), variation);
     } else if (material == 14u) {
         color = mix(vec3(0.055, 0.045, 0.052), vec3(0.19, 0.11, 0.10), variation);
+    } else if (material == 15u) {
+        vec3 grassColor = mix(vec3(0.17, 0.46, 0.10), vec3(0.30, 0.67, 0.17), variation);
+        vec3 rockColor = mix(vec3(0.25, 0.26, 0.27), vec3(0.48, 0.49, 0.50), heightFactor);
+        vec3 sandColor = mix(vec3(0.68, 0.55, 0.30), vec3(0.88, 0.75, 0.45), variation);
+        vec3 snowColor = mix(vec3(0.75, 0.82, 0.85), vec3(0.95, 0.98, 1.0), variation);
+        float rockWeight = 1.0 - smoothstep(0.42, 0.76, normal.y);
+        float beachWeight = 1.0 - smoothstep(53.0, 58.0, worldPosition.y);
+        float snowWeight = smoothstep(137.0, 151.0, worldPosition.y) *
+                           smoothstep(0.34, 0.72, normal.y);
+        color = mix(grassColor, rockColor, rockWeight);
+        color = mix(color, sandColor, beachWeight);
+        color = mix(color, snowColor, snowWeight);
     } else {
         color = mix(vec3(0.08, 0.35, 0.12), vec3(0.15, 0.53, 0.20), variation);
     }
