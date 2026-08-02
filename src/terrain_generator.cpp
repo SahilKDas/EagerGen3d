@@ -22,6 +22,28 @@ float TerrainGenerator::mountainFactor(int worldX, int worldZ) const {
     return smoothstep(0.10F, 0.40F, rangeField + breakup);
 }
 
+float TerrainGenerator::erosionAmount(int worldX, int worldZ, float mountain) const {
+    const float x = static_cast<float>(worldX);
+    const float z = static_cast<float>(worldZ);
+    // Near-zero contours form continuous drainage lines. The second, finer field only
+    // contributes where rainfall is present, producing branching tributaries instead of
+    // uniformly roughening the landscape.
+    const float drainage = std::abs(noise_.fbm2D(x * 0.0064F + 208.0F,
+                                                  z * 0.0064F - 137.0F, 3, 2.05F, 0.51F));
+    const float tributary = std::abs(noise_.sample2D(x * 0.016F - 73.0F, z * 0.016F + 41.0F));
+    const float mainChannel = 1.0F - smoothstep(0.018F, 0.105F, drainage);
+    const float branchChannel = (1.0F - smoothstep(0.020F, 0.095F, tributary)) * mainChannel;
+    const float rainfall = smoothstep(-0.32F, 0.38F,
+        noise_.fbm2D(x * 0.0028F - 19.0F, z * 0.0028F + 87.0F, 2));
+    const float mainCut = mainChannel * (2.0F + rainfall * 5.0F + mountain * 9.0F);
+    const float branchCut = branchChannel * (1.0F + rainfall * 3.0F + mountain * 2.0F);
+    return std::clamp(mainCut + branchCut, 0.0F, 20.0F);
+}
+
+float TerrainGenerator::erosionAt(int worldX, int worldZ) const {
+    return erosionAmount(worldX, worldZ, mountainFactor(worldX, worldZ));
+}
+
 Biome TerrainGenerator::biomeAt(int worldX, int worldZ) const {
     const float x = static_cast<float>(worldX);
     const float z = static_cast<float>(worldZ);
@@ -73,9 +95,10 @@ int TerrainGenerator::surfaceHeight(int worldX, int worldZ) const {
     } else if (biome == Biome::tundra) {
         biomeOffset = 3.0F;
     }
+    const float erosion = erosionAmount(worldX, worldZ, mountain);
     const int height = static_cast<int>(std::round(55.0F + continental * 22.0F + hills * 11.0F +
                                                    detail * 2.0F + biomeOffset +
-                                                   mountain * (58.0F + ridge * 132.0F)));
+                                                   mountain * (58.0F + ridge * 132.0F) - erosion));
     return std::clamp(height, 12, chunkSizeY - 11);
 }
 

@@ -150,6 +150,20 @@ int main() {
     static_assert(sizeof(Vertex) == 10);
 
     TerrainGenerator generator(42U);
+    TerrainGenerator repeatedGenerator(42U);
+    float maximumErosion = 0.0F;
+    std::size_t erodedSamples = 0;
+    for (int z = -2048; z <= 2048; z += 48) {
+        for (int x = -2048; x <= 2048; x += 48) {
+            const float erosion = generator.erosionAt(x, z);
+            assert(erosion >= 0.0F && erosion <= 20.0F);
+            assert(nearlyEqual(erosion, repeatedGenerator.erosionAt(x, z)));
+            maximumErosion = std::max(maximumErosion, erosion);
+            erodedSamples += erosion >= 2.0F;
+        }
+    }
+    assert(maximumErosion >= 8.0F);
+    assert(erodedSamples > 0);
     Chunk chunk({-1, 2});
     generator.populate(chunk);
     std::size_t solidCount = 0;

@@ -33,10 +33,12 @@ public:
     [[nodiscard]] Biome biomeAt(int worldX, int worldZ) const;
     [[nodiscard]] CaveBiome caveBiomeAt(int worldX, int y, int worldZ) const;
     [[nodiscard]] float mountainFactor(int worldX, int worldZ) const;
+    [[nodiscard]] float erosionAt(int worldX, int worldZ) const;
     [[nodiscard]] int caveOpeningDepthAt(int worldX, int worldZ) const;
 
 private:
     [[nodiscard]] std::uint32_t hash2D(int worldX, int worldZ, std::uint32_t salt) const;
+    [[nodiscard]] float erosionAmount(int worldX, int worldZ, float mountain) const;
     [[nodiscard]] bool shouldCarveCave(int worldX, int y, int worldZ, int height,
                                       int openingDepth) const;
     [[nodiscard]] Block surfaceMaterial(Biome biome, int height, int slope) const;
