@@ -42,6 +42,20 @@ Biome TerrainGenerator::biomeAt(int worldX, int worldZ) const {
     return Biome::plains;
 }
 
+CaveBiome TerrainGenerator::caveBiomeAt(int worldX, int y, int worldZ) const {
+    const float x = static_cast<float>(worldX);
+    const float vertical = static_cast<float>(y);
+    const float z = static_cast<float>(worldZ);
+    const float region = noise_.fbm3D(x * 0.0042F + 113.0F, vertical * 0.0060F,
+                                      z * 0.0042F - 47.0F, 2, 2.0F, 0.53F);
+    const float moisture = noise_.sample3D(x * 0.0065F - 29.0F, vertical * 0.0045F + 61.0F,
+                                           z * 0.0065F + 19.0F);
+    if (y < 38 && region > -0.04F) return CaveBiome::volcanic;
+    if (moisture > 0.24F) return CaveBiome::lush;
+    if (y < 118 && region < -0.18F) return CaveBiome::crystal;
+    return CaveBiome::limestone;
+}
+
 int TerrainGenerator::surfaceHeight(int worldX, int worldZ) const {
     const float x = static_cast<float>(worldX);
     const float z = static_cast<float>(worldZ);
@@ -184,6 +198,13 @@ void TerrainGenerator::populate(Chunk& chunk) const {
             const int worldX = coordinate.x * chunkSizeX + x;
             const int height = heightGrid[heightIndex(x, z)];
             const int openingDepth = caveOpeningDepthAt(worldX, worldZ);
+            constexpr int caveStratumHeight = 16;
+            constexpr int caveStratumCount = chunkSizeY / caveStratumHeight;
+            std::array<CaveBiome, caveStratumCount> caveStrata{};
+            for (int stratum = 0; stratum < caveStratumCount; ++stratum) {
+                caveStrata[static_cast<std::size_t>(stratum)] =
+                    caveBiomeAt(worldX, stratum * caveStratumHeight + caveStratumHeight / 2, worldZ);
+            }
             const int slope = std::max({std::abs(height - heightGrid[heightIndex(x - 1, z)]),
                                         std::abs(height - heightGrid[heightIndex(x + 1, z)]),
                                         std::abs(height - heightGrid[heightIndex(x, z - 1)]),
@@ -198,6 +219,25 @@ void TerrainGenerator::populate(Chunk& chunk) const {
                     block = top == Block::sand ? Block::sand
                           : biome == Biome::alpine ? Block::stone
                                                   : Block::dirt;
+                }
+
+                if (block == Block::stone && y > 3 && y < height - 3) {
+                    const CaveBiome caveBiome = caveStrata[static_cast<std::size_t>(y / caveStratumHeight)];
+                    switch (caveBiome) {
+                    case CaveBiome::lush:
+                        block = Block::caveMoss;
+                        break;
+                    case CaveBiome::crystal:
+                        block = hash2D(worldX + y * 17, worldZ - y * 31, 0xC2757A1U) % 23U == 0U
+                                    ? Block::crystal : Block::limestone;
+                        break;
+                    case CaveBiome::volcanic:
+                        block = Block::basalt;
+                        break;
+                    default:
+                        block = Block::limestone;
+                        break;
+                    }
                 }
 
                 if (shouldCarveCave(worldX, y, worldZ, height, openingDepth)) block = Block::air;

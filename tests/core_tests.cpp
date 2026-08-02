@@ -204,6 +204,25 @@ int main() {
     }
     assert(deepCaveAir > 0);
 
+    bool foundCaveBiome[4]{};
+    for (int y : {16, 48, 96, 144}) {
+        for (int z = -1024; z <= 1024; z += 64) {
+            for (int x = -1024; x <= 1024; x += 64) {
+                foundCaveBiome[static_cast<int>(generator.caveBiomeAt(x, y, z))] = true;
+            }
+        }
+    }
+    assert(foundCaveBiome[static_cast<int>(CaveBiome::limestone)]);
+    assert(foundCaveBiome[static_cast<int>(CaveBiome::lush)]);
+    assert(foundCaveBiome[static_cast<int>(CaveBiome::crystal)]);
+    assert(foundCaveBiome[static_cast<int>(CaveBiome::volcanic)]);
+    std::size_t caveBiomeBlocks = 0;
+    for (const Block block : chunk.voxels()) {
+        caveBiomeBlocks += block == Block::limestone || block == Block::caveMoss ||
+                           block == Block::crystal || block == Block::basalt;
+    }
+    assert(caveBiomeBlocks > 0);
+
     bool foundBiome[5]{};
     for (int z = -1200; z <= 1200; z += 80) {
         for (int x = -1200; x <= 1200; x += 80) {
@@ -278,6 +297,7 @@ int main() {
     assert(world.blockAt(0, 0, 0) == Block::stone);
     assert(world.surfaceHeightAt(0, 0) == generator.surfaceHeight(0, 0));
     assert(world.biomeAt(0, 0) == generator.biomeAt(0, 0));
+    assert(world.caveBiomeAt(0, 24, 0) == generator.caveBiomeAt(0, 24, 0));
 
     world.update({static_cast<float>(chunkSizeX * 10), 70.0F, 0.0F}, 100);
     assert(world.chunks().size() == 25);

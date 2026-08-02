@@ -35,6 +35,9 @@ void main() {
     } else if (material == 6u) {
         float snowGlint = pow(max(dot(reflect(-sunDirection, surfaceNormal), viewDirection), 0.0), 24.0);
         lit += vec3(0.22, 0.25, 0.28) * snowGlint;
+    } else if (material == 13u) {
+        float crystalGlint = pow(max(dot(reflect(-sunDirection, surfaceNormal), viewDirection), 0.0), 18.0);
+        lit += vec3(0.16, 0.28, 0.55) * (0.18 + crystalGlint * 0.9);
     }
 
     float fogIntensity = pushData.weather.x;

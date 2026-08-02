@@ -55,6 +55,14 @@ void main() {
         color = mix(vec3(0.07, 0.28, 0.06), vec3(0.18, 0.48, 0.10), variation);
     } else if (material == 9u) {
         color = mix(vec3(0.33, 0.34, 0.35), vec3(0.51, 0.47, 0.39), variation);
+    } else if (material == 11u) {
+        color = mix(vec3(0.35, 0.34, 0.30), vec3(0.60, 0.58, 0.50), variation);
+    } else if (material == 12u) {
+        color = mix(vec3(0.035, 0.16, 0.08), vec3(0.13, 0.38, 0.18), variation);
+    } else if (material == 13u) {
+        color = mix(vec3(0.18, 0.22, 0.52), vec3(0.42, 0.68, 0.90), variation);
+    } else if (material == 14u) {
+        color = mix(vec3(0.055, 0.045, 0.052), vec3(0.19, 0.11, 0.10), variation);
     } else {
         color = mix(vec3(0.08, 0.35, 0.12), vec3(0.15, 0.53, 0.20), variation);
     }

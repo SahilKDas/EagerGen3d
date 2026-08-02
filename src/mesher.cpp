@@ -49,6 +49,10 @@ constexpr int materialPriority(Block block) {
     case Block::cactus: return 6;
     case Block::wood: return 5;
     case Block::brick: return 4;
+    case Block::crystal: return 4;
+    case Block::caveMoss: return 3;
+    case Block::limestone: return 2;
+    case Block::basalt: return 2;
     case Block::dirt: return 3;
     case Block::stone: return 2;
     default: return 0;

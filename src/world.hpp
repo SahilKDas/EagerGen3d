@@ -26,6 +26,9 @@ public:
         return generator_.surfaceHeight(worldX, worldZ);
     }
     [[nodiscard]] Biome biomeAt(int worldX, int worldZ) const { return generator_.biomeAt(worldX, worldZ); }
+    [[nodiscard]] CaveBiome caveBiomeAt(int worldX, int worldY, int worldZ) const {
+        return generator_.caveBiomeAt(worldX, worldY, worldZ);
+    }
     [[nodiscard]] Chunk* findChunk(ChunkCoord coordinate);
     [[nodiscard]] const Chunk* findChunk(ChunkCoord coordinate) const;
     [[nodiscard]] const ChunkMap& chunks() const { return chunks_; }

@@ -15,6 +15,13 @@ enum class Biome : std::uint8_t {
     alpine,
 };
 
+enum class CaveBiome : std::uint8_t {
+    limestone,
+    lush,
+    crystal,
+    volcanic,
+};
+
 class TerrainGenerator {
 public:
     static constexpr int seaLevel = 52;
@@ -24,6 +31,7 @@ public:
     void populate(Chunk& chunk) const;
     [[nodiscard]] int surfaceHeight(int worldX, int worldZ) const;
     [[nodiscard]] Biome biomeAt(int worldX, int worldZ) const;
+    [[nodiscard]] CaveBiome caveBiomeAt(int worldX, int y, int worldZ) const;
     [[nodiscard]] float mountainFactor(int worldX, int worldZ) const;
     [[nodiscard]] int caveOpeningDepthAt(int worldX, int worldZ) const;
 
