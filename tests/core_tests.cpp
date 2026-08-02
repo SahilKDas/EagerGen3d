@@ -12,6 +12,8 @@
 
 #include <cassert>
 #include <cmath>
+#include <set>
+#include <utility>
 
 namespace {
 bool nearlyEqual(float a, float b, float tolerance = 0.0001F) {
@@ -151,6 +153,7 @@ int main() {
 
     TerrainGenerator generator(42U);
     TerrainGenerator repeatedGenerator(42U);
+    std::size_t fractionalHeightSamples = 0;
     float maximumErosion = 0.0F;
     std::size_t erodedSamples = 0;
     for (int z = -2048; z <= 2048; z += 48) {
@@ -160,10 +163,14 @@ int main() {
             assert(nearlyEqual(erosion, repeatedGenerator.erosionAt(x, z)));
             maximumErosion = std::max(maximumErosion, erosion);
             erodedSamples += erosion >= 2.0F;
+            const float smoothHeight = generator.surfaceHeightValue(x, z);
+            assert(generator.surfaceHeight(x, z) == static_cast<int>(std::round(smoothHeight)));
+            fractionalHeightSamples += std::abs(smoothHeight - std::round(smoothHeight)) > 0.02F;
         }
     }
     assert(maximumErosion >= 8.0F);
     assert(erodedSamples > 0);
+    assert(fractionalHeightSamples > 100);
     Chunk chunk({-1, 2});
     generator.populate(chunk);
     std::size_t solidCount = 0;
@@ -314,6 +321,34 @@ int main() {
     assert(world.caveBiomeAt(0, 24, 0) == generator.caveBiomeAt(0, 24, 0));
     const ChunkMesh generatedCaveMesh = Mesher{}.build(*world.findChunk({0, 0}), world);
     assert(!generatedCaveMesh.caveVertices.empty());
+    bool foundContinuousSurfaceVertex = false;
+    for (const Vertex& vertex : generatedCaveMesh.opaqueVertices) {
+        foundContinuousSurfaceVertex = foundContinuousSurfaceVertex || vertex.y % 8 != 0;
+    }
+    assert(foundContinuousSurfaceVertex);
+
+    World seamWorld(42U, 1);
+    seamWorld.update({8.0F, 80.0F, 8.0F}, 100);
+    const Chunk* seamLeftChunk = seamWorld.findChunk({0, 0});
+    const Chunk* seamRightChunk = seamWorld.findChunk({1, 0});
+    assert(seamLeftChunk != nullptr && seamRightChunk != nullptr);
+    const ChunkMesh seamLeft = Mesher{}.build(*seamLeftChunk, seamWorld);
+    const ChunkMesh seamRight = Mesher{}.build(*seamRightChunk, seamWorld);
+    auto boundaryPoints = [](const ChunkMesh& mesh, std::uint16_t boundaryX) {
+        std::set<std::pair<std::uint16_t, std::uint16_t>> points;
+        auto collect = [&](const std::vector<Vertex>& vertices) {
+            for (const Vertex& vertex : vertices) {
+                if (vertex.x == boundaryX) points.emplace(vertex.y, vertex.z);
+            }
+        };
+        collect(mesh.opaqueVertices);
+        collect(mesh.caveVertices);
+        return points;
+    };
+    const auto leftBoundary = boundaryPoints(seamLeft, static_cast<std::uint16_t>((chunkSizeX * 16) + 8));
+    const auto rightBoundary = boundaryPoints(seamRight, 8);
+    assert(!leftBoundary.empty());
+    assert(leftBoundary == rightBoundary);
 
     world.update({static_cast<float>(chunkSizeX * 10), 70.0F, 0.0F}, 100);
     assert(world.chunks().size() == 25);
@@ -344,18 +379,18 @@ int main() {
     assert(solidMesh.opaqueVertices.size() % 3 == 0);
     assert(solidMesh.caveVertices.empty());
     assert(solidMesh.waterVertices.empty());
-    bool foundMaximumHeightVertex = false;
+    bool foundNearMaximumHeightVertex = false;
     bool foundFractionalVertex = false;
     bool foundSlopedNormal = false;
     for (const Vertex& vertex : solidMesh.opaqueVertices) {
-        foundMaximumHeightVertex = foundMaximumHeightVertex || vertex.y == chunkSizeY * 16;
+        foundNearMaximumHeightVertex = foundNearMaximumHeightVertex || vertex.y >= (chunkSizeY - 1) * 16;
         foundFractionalVertex = foundFractionalVertex || vertex.x % 16 != 0 || vertex.y % 16 != 0 ||
                                 vertex.z % 16 != 0;
         const int nonzeroNormalComponents = (vertex.normalX != 0) + (vertex.normalY != 0) +
                                             (vertex.normalZ != 0);
         foundSlopedNormal = foundSlopedNormal || nonzeroNormalComponents >= 2;
     }
-    assert(foundMaximumHeightVertex);
+    assert(foundNearMaximumHeightVertex);
     assert(foundFractionalVertex);
     assert(foundSlopedNormal);
     const ChunkMesh repeatedSolidMesh = Mesher{}.build(*solidChunk, meshWorld);

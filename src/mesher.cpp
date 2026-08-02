@@ -15,11 +15,11 @@ namespace {
 
 constexpr int fixedPointScale = 16;
 constexpr int fieldMinimumX = -2;
-constexpr int fieldMaximumX = chunkSizeX + 1;
-constexpr int fieldMinimumY = -2;
+constexpr int fieldMaximumX = chunkSizeX + 2;
+constexpr int fieldMinimumY = -3;
 constexpr int fieldMaximumY = chunkSizeY + 2;
 constexpr int fieldMinimumZ = -2;
-constexpr int fieldMaximumZ = chunkSizeZ + 1;
+constexpr int fieldMaximumZ = chunkSizeZ + 2;
 constexpr int fieldSizeX = fieldMaximumX - fieldMinimumX + 1;
 constexpr int fieldSizeY = fieldMaximumY - fieldMinimumY + 1;
 constexpr int fieldSizeZ = fieldMaximumZ - fieldMinimumZ + 1;
@@ -178,15 +178,15 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
         auto heightPoint = [&](int x, int z) {
             const int worldX = originX + x;
             const int worldZ = originZ + z;
-            const int height = world.surfaceHeightAt(worldX, worldZ);
-            const float left = static_cast<float>(world.surfaceHeightAt(worldX - 1, worldZ));
-            const float right = static_cast<float>(world.surfaceHeightAt(worldX + 1, worldZ));
-            const float back = static_cast<float>(world.surfaceHeightAt(worldX, worldZ - 1));
-            const float front = static_cast<float>(world.surfaceHeightAt(worldX, worldZ + 1));
-            Block material = world.blockAt(worldX, height, worldZ);
+            const float height = world.surfaceHeightValueAt(worldX, worldZ);
+            const float left = world.surfaceHeightValueAt(worldX - 1, worldZ);
+            const float right = world.surfaceHeightValueAt(worldX + 1, worldZ);
+            const float back = world.surfaceHeightValueAt(worldX, worldZ - 1);
+            const float front = world.surfaceHeightValueAt(worldX, worldZ + 1);
+            Block material = world.blockAt(worldX, world.surfaceHeightAt(worldX, worldZ), worldZ);
             if (!solid(material)) material = Block::stone;
             return std::pair{
-                SurfacePoint{{static_cast<float>(x) + 0.5F, static_cast<float>(height + 1),
+                SurfacePoint{{static_cast<float>(x) + 0.5F, height + 1.0F,
                               static_cast<float>(z) + 0.5F},
                              normalize({left - right, 2.0F, back - front})},
                 material,
@@ -220,11 +220,21 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
     }
 
     std::array<Block, fieldSampleCount> field{};
+    std::array<float, fieldSizeX * fieldSizeZ> surfaceField{};
     auto fieldIndex = [](int x, int y, int z) {
         return static_cast<std::size_t>(
             (x - fieldMinimumX) + fieldSizeX *
             ((z - fieldMinimumZ) + fieldSizeZ * (y - fieldMinimumY)));
     };
+    auto surfaceIndex = [](int x, int z) {
+        return static_cast<std::size_t>((x - fieldMinimumX) +
+                                        fieldSizeX * (z - fieldMinimumZ));
+    };
+    for (int z = fieldMinimumZ; z <= fieldMaximumZ; ++z) {
+        for (int x = fieldMinimumX; x <= fieldMaximumX; ++x) {
+            surfaceField[surfaceIndex(x, z)] = world.surfaceHeightValueAt(originX + x, originZ + z);
+        }
+    }
     for (int y = fieldMinimumY; y <= fieldMaximumY; ++y) {
         for (int z = fieldMinimumZ; z <= fieldMaximumZ; ++z) {
             for (int x = fieldMinimumX; x <= fieldMaximumX; ++x) {
@@ -233,7 +243,25 @@ void Mesher::buildInto(const Chunk& chunk, const World& world, ChunkMesh& mesh, 
         }
     }
     auto sampleBlock = [&](int x, int y, int z) { return field[fieldIndex(x, y, z)]; };
-    auto density = [&](int x, int y, int z) { return solid(sampleBlock(x, y, z)) ? 1.0F : -1.0F; };
+    auto rawDensity = [&](int x, int y, int z) { return solid(sampleBlock(x, y, z)) ? 1.0F : -1.0F; };
+    auto density = [&](int x, int y, int z) {
+        const Block block = sampleBlock(x, y, z);
+        const float surfaceHeight = surfaceField[surfaceIndex(x, z)];
+        const float signedSurfaceDistance = surfaceHeight + 0.5F - static_cast<float>(y);
+        const bool feature = block == Block::wood || block == Block::leaves ||
+                             block == Block::brick || block == Block::cactus;
+        if (!feature && static_cast<float>(y) >= surfaceHeight - 6.0F) {
+            if (solid(block)) return std::clamp(signedSurfaceDistance, 0.06F, 1.0F);
+            // Air below the nominal surface is an intentional cave mouth or opening.
+            if (signedSurfaceDistance >= 0.0F) return -1.0F;
+            return std::clamp(signedSurfaceDistance, -1.0F, -0.06F);
+        }
+        const float center = rawDensity(x, y, z) * 0.70F;
+        const float neighbors = rawDensity(x - 1, y, z) + rawDensity(x + 1, y, z) +
+                                rawDensity(x, y - 1, z) + rawDensity(x, y + 1, z) +
+                                rawDensity(x, y, z - 1) + rawDensity(x, y, z + 1);
+        return center + neighbors * 0.05F;
+    };
     auto makeSample = [&](int x, int y, int z) {
         const Vec3 outward{
             density(x - 1, y, z) - density(x + 1, y, z),

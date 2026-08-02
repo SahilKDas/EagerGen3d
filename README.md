@@ -103,6 +103,9 @@ vegetation and structures inherit chunk frustum culling; no independent entity a
 draw loop is required. Cave triangles occupy a separate range inside each chunk allocation but
 are submitted for every visible chunk, preserving a watertight surface across cave and chunk
 boundaries. Chunk distance and six-plane frustum culling still reject fully invisible ranges.
+The near surface is extracted from the unrounded procedural height as a continuous signed-density
+field, while deep cave density uses a conservative six-neighbor filter. Vertices retain 1/16-block
+precision, producing broad slopes and rounded cave walls without changing the compact voxel store.
 
 Weather uses at most 4,096 rain streaks or 3,072 snowflakes. Both frames share one 0.75 MiB
 persistently mapped effects buffer for precipitation and procedural text. Swapchain image count

@@ -78,7 +78,7 @@ CaveBiome TerrainGenerator::caveBiomeAt(int worldX, int y, int worldZ) const {
     return CaveBiome::limestone;
 }
 
-int TerrainGenerator::surfaceHeight(int worldX, int worldZ) const {
+float TerrainGenerator::surfaceHeightValue(int worldX, int worldZ) const {
     const float x = static_cast<float>(worldX);
     const float z = static_cast<float>(worldZ);
     const float continental = noise_.fbm2D(x * 0.0045F, z * 0.0045F, 4, 2.0F, 0.52F);
@@ -96,10 +96,13 @@ int TerrainGenerator::surfaceHeight(int worldX, int worldZ) const {
         biomeOffset = 3.0F;
     }
     const float erosion = erosionAmount(worldX, worldZ, mountain);
-    const int height = static_cast<int>(std::round(55.0F + continental * 22.0F + hills * 11.0F +
-                                                   detail * 2.0F + biomeOffset +
-                                                   mountain * (58.0F + ridge * 132.0F) - erosion));
-    return std::clamp(height, 12, chunkSizeY - 11);
+    const float height = 55.0F + continental * 22.0F + hills * 11.0F + detail * 2.0F +
+                         biomeOffset + mountain * (58.0F + ridge * 132.0F) - erosion;
+    return std::clamp(height, 12.0F, static_cast<float>(chunkSizeY - 11));
+}
+
+int TerrainGenerator::surfaceHeight(int worldX, int worldZ) const {
+    return static_cast<int>(std::round(surfaceHeightValue(worldX, worldZ)));
 }
 
 std::uint32_t TerrainGenerator::hash2D(int worldX, int worldZ, std::uint32_t salt) const {

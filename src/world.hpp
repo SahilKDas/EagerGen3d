@@ -25,6 +25,9 @@ public:
     [[nodiscard]] int surfaceHeightAt(int worldX, int worldZ) const {
         return generator_.surfaceHeight(worldX, worldZ);
     }
+    [[nodiscard]] float surfaceHeightValueAt(int worldX, int worldZ) const {
+        return generator_.surfaceHeightValue(worldX, worldZ);
+    }
     [[nodiscard]] Biome biomeAt(int worldX, int worldZ) const { return generator_.biomeAt(worldX, worldZ); }
     [[nodiscard]] CaveBiome caveBiomeAt(int worldX, int worldY, int worldZ) const {
         return generator_.caveBiomeAt(worldX, worldY, worldZ);
